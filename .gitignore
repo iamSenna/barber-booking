@@ -1,0 +1,19 @@
+# Ambiente local
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+
+# Editor / SO
+.idea/
+.vscode/
+.DS_Store
