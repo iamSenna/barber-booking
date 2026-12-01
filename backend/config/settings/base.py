@@ -34,20 +34,55 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "core",
     "tenants",
+    "accounts",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
-    # Depois do CommonMiddleware (host já validado) e antes da autenticação, que na
-    # issue #5 passa a conferir se o usuário é do tenant do host.
+    # Depois do CommonMiddleware (host já validado) e antes da autenticação.
     "tenants.middleware.TenantMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Logo depois do usuário resolvido: sessão de outro tenant (ou de plataforma em host de
+    # tenant) é encerrada e a requisição segue anônima (ADR 0003, item 4).
+    "accounts.middleware.TenantSessionMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
+
+# Conta por barbearia (ADR 0003): User custom desde a primeira migration, login por telefone
+# e senha dentro do tenant do host.
+AUTH_USER_MODEL = "accounts.User"
+AUTHENTICATION_BACKENDS = ["accounts.backends.TenantPhoneBackend"]
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        "OPTIONS": {"user_attributes": ("phone", "name")},
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 8},
+    },
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# Sessão e CSRF presos ao host exato: nunca definir SESSION_COOKIE_DOMAIN nem
+# CSRF_COOKIE_DOMAIN, para o navegador não mandar o cookie de ryu.<base> para outra.<base>.
+SESSION_COOKIE_DOMAIN = None
+CSRF_COOKIE_DOMAIN = None
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+# A SPA lê o cookie csrftoken para mandar X-CSRFToken.
+CSRF_COOKIE_HTTPONLY = False
+CSRF_HEADER_NAME = "HTTP_X_CSRFTOKEN"
 
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
@@ -95,8 +130,8 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Fechado por padrão: cada view pública (health, agendamento) libera o acesso
-# explicitamente. A autenticação de verdade entra na issue #5.
+# Fechado por padrão: cada view pública (health, csrf, login, agendamento) libera o acesso
+# explicitamente. Sessão do Django é a única autenticação da web (token fica para o app).
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
