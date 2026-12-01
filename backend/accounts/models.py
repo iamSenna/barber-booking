@@ -140,6 +140,9 @@ class User(AbstractBaseUser, PermissionsMixin):
                 ),
                 name="accounts_user_login_key_matches",
             ),
+            # Alvo da FK composta (customer_id, tenant_id) de scheduling.Booking (migration
+            # 0004 da agenda): o banco recusa reserva com cliente de outra barbearia.
+            models.UniqueConstraint(fields=["id", "tenant"], name="accounts_user_id_tenant"),
         ]
 
     def __str__(self) -> str:
