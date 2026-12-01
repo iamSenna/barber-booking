@@ -172,6 +172,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scheduling/availabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Semana padrão (dono: todos; profissional: a própria) */
+        get: operations["scheduling_availabilities_list"];
+        put?: never;
+        /** Criar janela da semana padrão */
+        post: operations["scheduling_availabilities_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scheduling/availabilities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Uma janela da semana padrão */
+        get: operations["scheduling_availabilities_retrieve"];
+        /** Editar janela */
+        put: operations["scheduling_availabilities_update"];
+        post?: never;
+        /** Apagar janela */
+        delete: operations["scheduling_availabilities_destroy"];
+        options?: never;
+        head?: never;
+        /** Editar parte da janela */
+        patch: operations["scheduling_availabilities_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/scheduling/availability-exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Exceções por data (dono: todos; profissional: as próprias) */
+        get: operations["scheduling_availability_exceptions_list"];
+        put?: never;
+        /** Criar exceção (fechar o dia ou janela especial) */
+        post: operations["scheduling_availability_exceptions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scheduling/availability-exceptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Uma exceção */
+        get: operations["scheduling_availability_exceptions_retrieve"];
+        /** Editar exceção */
+        put: operations["scheduling_availability_exceptions_update"];
+        post?: never;
+        /** Apagar exceção */
+        delete: operations["scheduling_availability_exceptions_destroy"];
+        options?: never;
+        head?: never;
+        /** Editar parte da exceção */
+        patch: operations["scheduling_availability_exceptions_partial_update"];
+        trace?: never;
+    };
     "/api/v1/tenant": {
         parameters: {
             query?: never;
@@ -200,6 +276,47 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Uma janela da semana padrão (hora local da barbearia). */
+        Availability: {
+            readonly id: number;
+            /** @description Profissional desta barbearia. */
+            professional: number;
+            /** Dia da semana */
+            weekday: components["schemas"]["WeekdayEnum"];
+            /**
+             * Início
+             * Format: time
+             */
+            start: string;
+            /**
+             * Fim
+             * Format: time
+             */
+            end: string;
+        };
+        /**
+         * @description Uma data fora do padrão: `start` e `end` nulos fecham o dia; preenchidos, substituem a
+         *     semana padrão nessa data.
+         */
+        AvailabilityException: {
+            readonly id: number;
+            /** @description Profissional desta barbearia. */
+            professional: number;
+            /**
+             * Data
+             * Format: date
+             */
+            date: string;
+            /**
+             * Format: time
+             * @description Vazio (com `end` vazio): dia fechado.
+             */
+            start?: string | null;
+            /** Format: time */
+            end?: string | null;
+            /** Motivo */
+            note?: string;
+        };
         /**
          * @description Corpo padrão das respostas só com mensagem (`{"detail": "..."}`).
          *
@@ -227,6 +344,47 @@ export interface components {
         Login: {
             phone: string;
             password: string;
+        };
+        /** @description Uma janela da semana padrão (hora local da barbearia). */
+        PatchedAvailability: {
+            readonly id?: number;
+            /** @description Profissional desta barbearia. */
+            professional?: number;
+            /** Dia da semana */
+            weekday?: components["schemas"]["WeekdayEnum"];
+            /**
+             * Início
+             * Format: time
+             */
+            start?: string;
+            /**
+             * Fim
+             * Format: time
+             */
+            end?: string;
+        };
+        /**
+         * @description Uma data fora do padrão: `start` e `end` nulos fecham o dia; preenchidos, substituem a
+         *     semana padrão nessa data.
+         */
+        PatchedAvailabilityException: {
+            readonly id?: number;
+            /** @description Profissional desta barbearia. */
+            professional?: number;
+            /**
+             * Data
+             * Format: date
+             */
+            date?: string;
+            /**
+             * Format: time
+             * @description Vazio (com `end` vazio): dia fechado.
+             */
+            start?: string | null;
+            /** Format: time */
+            end?: string | null;
+            /** Motivo */
+            note?: string;
         };
         /** @description Quem atende na barbearia do host. */
         PatchedProfessional: {
@@ -309,6 +467,17 @@ export interface components {
             /** Papel */
             readonly role: components["schemas"]["RoleEnum"];
         };
+        /**
+         * @description * `0` - segunda
+         *     * `1` - terça
+         *     * `2` - quarta
+         *     * `3` - quinta
+         *     * `4` - sexta
+         *     * `5` - sábado
+         *     * `6` - domingo
+         * @enum {integer}
+         */
+        WeekdayEnum: 0 | 1 | 2 | 3 | 4 | 5 | 6;
     };
     responses: never;
     parameters: never;
@@ -700,6 +869,294 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    scheduling_availabilities_list: {
+        parameters: {
+            query?: {
+                /** @description Só a agenda deste profissional. */
+                professional?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Availability"][];
+                };
+            };
+        };
+    };
+    scheduling_availabilities_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Availability"];
+                "application/x-www-form-urlencoded": components["schemas"]["Availability"];
+                "multipart/form-data": components["schemas"]["Availability"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Availability"];
+                };
+            };
+        };
+    };
+    scheduling_availabilities_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Availability"];
+                };
+            };
+        };
+    };
+    scheduling_availabilities_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Availability"];
+                "application/x-www-form-urlencoded": components["schemas"]["Availability"];
+                "multipart/form-data": components["schemas"]["Availability"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Availability"];
+                };
+            };
+        };
+    };
+    scheduling_availabilities_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    scheduling_availabilities_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedAvailability"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedAvailability"];
+                "multipart/form-data": components["schemas"]["PatchedAvailability"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Availability"];
+                };
+            };
+        };
+    };
+    scheduling_availability_exceptions_list: {
+        parameters: {
+            query?: {
+                /** @description Da data (inclusive), AAAA-MM-DD. */
+                from?: string;
+                /** @description Só a agenda deste profissional. */
+                professional?: number;
+                /** @description Até a data (inclusive), AAAA-MM-DD. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailabilityException"][];
+                };
+            };
+        };
+    };
+    scheduling_availability_exceptions_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityException"];
+                "application/x-www-form-urlencoded": components["schemas"]["AvailabilityException"];
+                "multipart/form-data": components["schemas"]["AvailabilityException"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailabilityException"];
+                };
+            };
+        };
+    };
+    scheduling_availability_exceptions_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailabilityException"];
+                };
+            };
+        };
+    };
+    scheduling_availability_exceptions_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityException"];
+                "application/x-www-form-urlencoded": components["schemas"]["AvailabilityException"];
+                "multipart/form-data": components["schemas"]["AvailabilityException"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailabilityException"];
+                };
+            };
+        };
+    };
+    scheduling_availability_exceptions_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    scheduling_availability_exceptions_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedAvailabilityException"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedAvailabilityException"];
+                "multipart/form-data": components["schemas"]["PatchedAvailabilityException"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailabilityException"];
                 };
             };
         };

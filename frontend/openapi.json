@@ -615,6 +615,538 @@
                 }
             }
         },
+        "/api/v1/scheduling/availabilities": {
+            "get": {
+                "operationId": "scheduling_availabilities_list",
+                "summary": "Semana padrão (dono: todos; profissional: a própria)",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "professional",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Só a agenda deste profissional."
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/Availability"
+                                    }
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "post": {
+                "operationId": "scheduling_availabilities_create",
+                "summary": "Criar janela da semana padrão",
+                "tags": [
+                    "scheduling"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Availability"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Availability"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Availability"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Availability"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/scheduling/availabilities/{id}": {
+            "get": {
+                "operationId": "scheduling_availabilities_retrieve",
+                "summary": "Uma janela da semana padrão",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Availability"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "put": {
+                "operationId": "scheduling_availabilities_update",
+                "summary": "Editar janela",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Availability"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Availability"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Availability"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Availability"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "patch": {
+                "operationId": "scheduling_availabilities_partial_update",
+                "summary": "Editar parte da janela",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PatchedAvailability"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PatchedAvailability"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PatchedAvailability"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Availability"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "scheduling_availabilities_destroy",
+                "summary": "Apagar janela",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No response body"
+                    }
+                }
+            }
+        },
+        "/api/v1/scheduling/availability-exceptions": {
+            "get": {
+                "operationId": "scheduling_availability_exceptions_list",
+                "summary": "Exceções por data (dono: todos; profissional: as próprias)",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "from",
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        },
+                        "description": "Da data (inclusive), AAAA-MM-DD."
+                    },
+                    {
+                        "in": "query",
+                        "name": "professional",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Só a agenda deste profissional."
+                    },
+                    {
+                        "in": "query",
+                        "name": "to",
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        },
+                        "description": "Até a data (inclusive), AAAA-MM-DD."
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/AvailabilityException"
+                                    }
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "post": {
+                "operationId": "scheduling_availability_exceptions_create",
+                "summary": "Criar exceção (fechar o dia ou janela especial)",
+                "tags": [
+                    "scheduling"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AvailabilityException"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AvailabilityException"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AvailabilityException"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AvailabilityException"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/scheduling/availability-exceptions/{id}": {
+            "get": {
+                "operationId": "scheduling_availability_exceptions_retrieve",
+                "summary": "Uma exceção",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AvailabilityException"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "put": {
+                "operationId": "scheduling_availability_exceptions_update",
+                "summary": "Editar exceção",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AvailabilityException"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AvailabilityException"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AvailabilityException"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AvailabilityException"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "patch": {
+                "operationId": "scheduling_availability_exceptions_partial_update",
+                "summary": "Editar parte da exceção",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PatchedAvailabilityException"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PatchedAvailabilityException"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PatchedAvailabilityException"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AvailabilityException"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "scheduling_availability_exceptions_destroy",
+                "summary": "Apagar exceção",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "scheduling"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No response body"
+                    }
+                }
+            }
+        },
         "/api/v1/tenant": {
             "get": {
                 "operationId": "tenant_retrieve",
@@ -650,6 +1182,87 @@
     },
     "components": {
         "schemas": {
+            "Availability": {
+                "type": "object",
+                "description": "Uma janela da semana padrão (hora local da barbearia).",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "professional": {
+                        "type": "integer",
+                        "description": "Profissional desta barbearia."
+                    },
+                    "weekday": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WeekdayEnum"
+                            }
+                        ],
+                        "title": "Dia da semana",
+                        "minimum": 0,
+                        "maximum": 32767
+                    },
+                    "start": {
+                        "type": "string",
+                        "format": "time",
+                        "title": "Início"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "time",
+                        "title": "Fim"
+                    }
+                },
+                "required": [
+                    "end",
+                    "id",
+                    "professional",
+                    "start",
+                    "weekday"
+                ]
+            },
+            "AvailabilityException": {
+                "type": "object",
+                "description": "Uma data fora do padrão: `start` e `end` nulos fecham o dia; preenchidos, substituem a\nsemana padrão nessa data.",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "professional": {
+                        "type": "integer",
+                        "description": "Profissional desta barbearia."
+                    },
+                    "date": {
+                        "type": "string",
+                        "format": "date",
+                        "title": "Data"
+                    },
+                    "start": {
+                        "type": "string",
+                        "format": "time",
+                        "nullable": true,
+                        "description": "Vazio (com `end` vazio): dia fechado."
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "time",
+                        "nullable": true
+                    },
+                    "note": {
+                        "type": "string",
+                        "title": "Motivo",
+                        "maxLength": 120
+                    }
+                },
+                "required": [
+                    "date",
+                    "id",
+                    "professional"
+                ]
+            },
             "Detail": {
                 "type": "object",
                 "description": "Corpo padrão das respostas só com mensagem (`{\"detail\": \"...\"}`).\n\n`code` entra quando a SPA precisa distinguir casos com o mesmo status (por exemplo, o\n404 de host da plataforma do 404 de barbearia inexistente).",
@@ -720,6 +1333,75 @@
                     "password",
                     "phone"
                 ]
+            },
+            "PatchedAvailability": {
+                "type": "object",
+                "description": "Uma janela da semana padrão (hora local da barbearia).",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "professional": {
+                        "type": "integer",
+                        "description": "Profissional desta barbearia."
+                    },
+                    "weekday": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WeekdayEnum"
+                            }
+                        ],
+                        "title": "Dia da semana",
+                        "minimum": 0,
+                        "maximum": 32767
+                    },
+                    "start": {
+                        "type": "string",
+                        "format": "time",
+                        "title": "Início"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "time",
+                        "title": "Fim"
+                    }
+                }
+            },
+            "PatchedAvailabilityException": {
+                "type": "object",
+                "description": "Uma data fora do padrão: `start` e `end` nulos fecham o dia; preenchidos, substituem a\nsemana padrão nessa data.",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "professional": {
+                        "type": "integer",
+                        "description": "Profissional desta barbearia."
+                    },
+                    "date": {
+                        "type": "string",
+                        "format": "date",
+                        "title": "Data"
+                    },
+                    "start": {
+                        "type": "string",
+                        "format": "time",
+                        "nullable": true,
+                        "description": "Vazio (com `end` vazio): dia fechado."
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "time",
+                        "nullable": true
+                    },
+                    "note": {
+                        "type": "string",
+                        "title": "Motivo",
+                        "maxLength": 120
+                    }
+                }
             },
             "PatchedProfessional": {
                 "type": "object",
@@ -936,6 +1618,19 @@
                     "phone",
                     "role"
                 ]
+            },
+            "WeekdayEnum": {
+                "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                ],
+                "type": "integer",
+                "description": "* `0` - segunda\n* `1` - terça\n* `2` - quarta\n* `3` - quinta\n* `4` - sexta\n* `5` - sábado\n* `6` - domingo"
             }
         },
         "securitySchemes": {

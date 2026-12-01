@@ -7,7 +7,7 @@ histórico fica.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection
 from decimal import Decimal
 from typing import Any, ClassVar
 
@@ -19,7 +19,7 @@ from django.db.models import Q
 
 from accounts.models import Role, User
 from tenants.context import require_tenant
-from tenants.models import TenantManager, TenantModel, TenantQuerySet
+from tenants.models import TenantModel, ValidatedTenantModel
 
 # Duração em minutos: de 5 min a 8 h. Slots da #15 trabalham em múltiplos disso.
 MIN_DURATION = 5
@@ -33,67 +33,19 @@ TRIMMED_NAME_REGEX = r"^\S(.*\S)?$"
 ACCOUNT_ROLE_MESSAGE = "A conta precisa ter papel profissional ou dono, não cliente."
 
 
-class CatalogQuerySet(TenantQuerySet):
-    """Escritas em lote passam pela mesma validação do `save()` (`full_clean()`).
+class CatalogModel(ValidatedTenantModel):
+    """Registro do catálogo com um nome visível, único por barbearia.
 
-    O catálogo é pequeno (dezenas de linhas por barbearia), então validar objeto a objeto
-    custa pouco e fecha o caminho que `bulk_create()`/`bulk_update()` abririam para nome em
-    branco, nome repetido ou conta de outro papel.
-    """
-
-    def bulk_create(self, objs: Iterable[Any], *args: Any, **kwargs: Any) -> list[Any]:
-        objs = list(objs)
-        current = require_tenant()
-        for obj in objs:
-            if obj.tenant_id is None:
-                obj.tenant = current
-            obj.full_clean()
-        return super().bulk_create(objs, *args, **kwargs)
-
-    def bulk_update(
-        self, objs: Iterable[Any], fields: Iterable[str], *args: Any, **kwargs: Any
-    ) -> int:
-        objs = list(objs)
-        for obj in objs:
-            obj.full_clean()
-        return super().bulk_update(objs, fields, *args, **kwargs)
-
-    def update(self, **kwargs: Any) -> int:
-        # O tenant da FK é conferido no TenantQuerySet; o papel da conta só aqui.
-        validate_update = getattr(self.model, "validate_update", None)
-        if validate_update is not None:
-            validate_update(kwargs)
-        return super().update(**kwargs)
-
-
-class CatalogManager(TenantManager[Any]):
-    queryset_class = CatalogQuerySet
-
-
-class CatalogModel(TenantModel):
-    """`TenantModel` que valida tudo no `save()`, como o `Tenant` e o `User` fazem.
-
-    Subclasses declaram `name_field` (o nome visível, único por barbearia), a constraint que
-    o banco usa para essa unicidade e a mensagem do erro, para a API responder 400 no campo
+    Subclasses declaram `name_field`, a mensagem do erro e, em `constraint_errors`, a
+    constraint única que o banco usa para esse nome: assim a API responde 400 no campo
     também quando duas requisições simultâneas disputam o mesmo nome.
     """
 
     name_field: ClassVar[str]
-    name_unique_constraint: ClassVar[str]
     name_taken_message: ClassVar[str]
-
-    objects: ClassVar[CatalogManager] = CatalogManager()
 
     class Meta:
         abstract = True
-
-    def save(self, *args: Any, **kwargs: Any) -> None:
-        # O tenant entra antes do full_clean() para a validação não acusar campo vazio;
-        # o TenantModel.save() confere de novo que é o corrente.
-        if self.tenant_id is None:
-            self.tenant = require_tenant()
-        self.full_clean()
-        super().save(*args, **kwargs)
 
     def clean_fields(self, exclude: Collection[str] | None = None) -> None:
         # Normaliza antes de validar: `"  "` vira `""` e cai na regra de campo obrigatório.
@@ -130,8 +82,8 @@ class Professional(CatalogModel):
     """
 
     name_field = "display_name"
-    name_unique_constraint = "catalog_professional_name_uniq"
     name_taken_message = "Já existe um profissional com este nome."
+    constraint_errors = {"catalog_professional_name_uniq": {"display_name": name_taken_message}}
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
@@ -183,8 +135,8 @@ class Service(CatalogModel):
     """O que se vende: nome, duração e preço. `professionals` vazio = qualquer um atende."""
 
     name_field = "name"
-    name_unique_constraint = "catalog_service_name_uniq"
     name_taken_message = "Já existe um serviço com este nome."
+    constraint_errors = {"catalog_service_name_uniq": {"name": name_taken_message}}
 
     name = models.CharField("nome", max_length=80)
     duration_minutes = models.PositiveSmallIntegerField(

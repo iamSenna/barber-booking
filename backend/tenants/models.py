@@ -270,3 +270,64 @@ class TenantModel(models.Model):
                 f"mas o corrente é {current.pk}"
             )
         return super().delete(*args, **kwargs)
+
+
+class ValidatingTenantQuerySet(TenantQuerySet):
+    """Escritas em lote passam pela mesma validação do `save()` (`full_clean()`).
+
+    Para tabelas pequenas por barbearia (catálogo, agenda): validar objeto a objeto custa
+    pouco e fecha o caminho que `bulk_create()`/`bulk_update()` abririam para dados que o
+    `clean()` recusa. `update()` chama `Model.validate_update(kwargs)`, se o model definir.
+    """
+
+    def bulk_create(self, objs: Iterable[Any], *args: Any, **kwargs: Any) -> list[Any]:
+        objs = list(objs)
+        current = require_tenant()
+        for obj in objs:
+            if obj.tenant_id is None:
+                obj.tenant = current
+            obj.full_clean()
+        return super().bulk_create(objs, *args, **kwargs)
+
+    def bulk_update(
+        self, objs: Iterable[Any], fields: Iterable[str], *args: Any, **kwargs: Any
+    ) -> int:
+        objs = list(objs)
+        for obj in objs:
+            obj.full_clean()
+        return super().bulk_update(objs, fields, *args, **kwargs)
+
+    def update(self, **kwargs: Any) -> int:
+        # O tenant das FKs é conferido no TenantQuerySet; as regras do model só aqui.
+        validate_update = getattr(self.model, "validate_update", None)
+        if validate_update is not None:
+            validate_update(kwargs)
+        return super().update(**kwargs)
+
+
+class ValidatingTenantManager(TenantManager[Any]):
+    queryset_class = ValidatingTenantQuerySet
+
+
+class ValidatedTenantModel(TenantModel):
+    """`TenantModel` que valida tudo no `save()`, como o `Tenant` e o `User` fazem.
+
+    `constraint_errors` mapeia o nome de uma constraint do banco para `{campo: mensagem}`:
+    a API responde 400 nesse campo também quando duas requisições simultâneas passam pelo
+    `clean()` e uma perde na constraint (nome repetido, janela começando no mesmo horário).
+    """
+
+    constraint_errors: ClassVar[dict[str, dict[str, str]]] = {}
+
+    objects: ClassVar[ValidatingTenantManager] = ValidatingTenantManager()
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        # O tenant entra antes do full_clean() para a validação não acusar campo vazio;
+        # o TenantModel.save() confere de novo que é o corrente.
+        if self.tenant_id is None:
+            self.tenant = require_tenant()
+        self.full_clean()
+        super().save(*args, **kwargs)

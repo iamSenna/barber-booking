@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "tenants",
     "accounts",
     "catalog",
+    "scheduling",
 ]
 
 MIDDLEWARE = [
