@@ -4,11 +4,12 @@ Criar é pela API do dono ou do profissional (reserva: pelos services, #16)."""
 
 from typing import Any
 
-from django.contrib import admin
-from django.http import HttpRequest
+from django.contrib import admin, messages
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 
 from tenants.admin import TenantModelAdmin
 
+from .exceptions import HorarioIndisponivel
 from .models import Availability, AvailabilityException, Booking
 
 
@@ -40,3 +41,18 @@ class BookingAdmin(TenantModelAdmin):
     search_fields = ("professional__display_name", "customer__phone", "customer__name")
     # Quem, o quê e quando são fatos da reserva; o admin só corrige a situação.
     readonly_fields = ("tenant", "professional", "customer", "service", "slot", "source")
+
+    def changeform_view(
+        self,
+        request: HttpRequest,
+        object_id: str | None = None,
+        form_url: str = "",
+        extra_context: dict[str, Any] | None = None,
+    ) -> HttpResponse:
+        # Reativar uma reserva num horário que outra ocupou: a exclusão do banco recusa no
+        # `save()`; aqui vira aviso no formulário em vez de erro 500.
+        try:
+            return super().changeform_view(request, object_id, form_url, extra_context)
+        except HorarioIndisponivel as erro:
+            self.message_user(request, str(erro), messages.ERROR)
+            return HttpResponseRedirect(request.path)

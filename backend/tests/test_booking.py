@@ -6,10 +6,12 @@ import time as clock
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
+from django.test import Client
 
 from accounts.models import User
 from catalog.models import Professional, Service
@@ -122,10 +124,42 @@ def test_slot_invalido_e_erro_no_campo(
     assert set(erro.value.message_dict) == {"slot"}
 
 
-def test_banco_recusa_slot_com_bordas_erradas(
+def test_slot_em_outro_fuso_e_guardado_em_utc(
     guile: Professional, chun_li: User, corte: Service
 ) -> None:
-    # Pelo manager cru, sem validação: a check constraint segura.
+    sp = ZoneInfo("America/Sao_Paulo")
+    reserva = reservar(
+        guile,
+        chun_li,
+        corte,
+        "12:00",
+        "12:30",
+        slot=(datetime(2026, 12, 7, 9, tzinfo=sp), datetime(2026, 12, 7, 9, 30, tzinfo=sp)),
+    )
+    assert reserva.slot == slot("12:00", "12:30")
+    assert str(reserva) == f"{guile.pk} 2026-12-07 12:00Z confirmed"
+
+
+def test_cliente_inexistente_e_erro_no_campo(
+    guile: Professional, chun_li: User, corte: Service
+) -> None:
+    with pytest.raises(ValidationError) as erro:
+        reservar(guile, chun_li, corte, "12:00", "12:30", customer_id=10**9, customer=None)
+    assert set(erro.value.message_dict) == {"customer"}
+
+
+@pytest.mark.parametrize(
+    "valor",
+    [
+        pytest.param(DateTimeTZRange(utc("12:00"), utc("12:30"), "(]"), id="bordas erradas"),
+        pytest.param(DateTimeTZRange(utc("12:00"), None, "[)"), id="sem fim"),
+        pytest.param(DateTimeTZRange(utc("12:00"), "infinity", "[)"), id="fim no infinito"),
+    ],
+)
+def test_banco_recusa_slot_fora_do_formato(
+    guile: Professional, chun_li: User, corte: Service, valor: Any
+) -> None:
+    # Pelo manager cru, sem validação: as check constraints seguram.
     with pytest.raises(IntegrityError), transaction.atomic():
         Booking.all_tenants.bulk_create(
             [
@@ -134,7 +168,7 @@ def test_banco_recusa_slot_com_bordas_erradas(
                     professional=guile,
                     customer=chun_li,
                     service=corte,
-                    slot=DateTimeTZRange(utc("12:00"), utc("12:30"), "(]"),
+                    slot=valor,
                     source=BookingSource.LINK,
                 )
             ]
@@ -212,6 +246,22 @@ def test_escrita_em_lote_tambem_traduz_o_conflito(
     assert Booking.objects.count() == 1
 
 
+def esperar_insert_bloqueado(timeout: float = 10.0) -> bool:
+    """Há uma sessão esperando lock num INSERT em scheduling_booking?"""
+    limite = clock.monotonic() + timeout
+    while clock.monotonic() < limite:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE wait_event_type = 'Lock' AND query LIKE %s",
+                ['INSERT INTO "scheduling_booking"%'],
+            )
+            if cursor.fetchone()[0] >= 1:
+                return True
+        clock.sleep(0.05)
+    return False
+
+
 @pytest.mark.django_db(transaction=True)
 def test_duas_transacoes_simultaneas_no_mesmo_slot_so_uma_confirma(
     guile: Professional, chun_li: User, corte: Service
@@ -249,8 +299,9 @@ def test_duas_transacoes_simultaneas_no_mesmo_slot_so_uma_confirma(
     primeira.start()
     assert primeira_gravou.wait(timeout=10)
     segunda.start()
-    clock.sleep(0.5)
-    # A segunda não terminou: está presa no INSERT, esperando a primeira decidir.
+    # A segunda tem que chegar ao banco e ficar presa no INSERT (lock da exclusão) antes de a
+    # primeira decidir; sem isso o teste provaria só duas gravações em sequência.
+    assert esperar_insert_bloqueado(), "a segunda reserva não ficou esperando no banco"
     assert segunda.is_alive()
     assert "segunda" not in resultado
 
@@ -279,6 +330,19 @@ def test_reserva_nao_cruza_barbearia(
         reservar(guile, ken["customer"], corte, "12:00", "12:30")
     assert set(erro.value.message_dict) == {"customer"}
 
+    # `update()` passa pelas mesmas regras: cliente de outra barbearia e slot inválido são
+    # erro de validação, não IntegrityError.
+    minha = reservar(guile, chun_li, corte, "15:00", "15:30")
+    with pytest.raises(ValidationError) as erro:
+        Booking.objects.filter(pk=minha.pk).update(customer=ken["customer"])
+    assert set(erro.value.message_dict) == {"customer"}
+    with pytest.raises(ValidationError) as erro:
+        Booking.objects.filter(pk=minha.pk).update(slot=(utc("16:00"), utc("15:00")))
+    assert set(erro.value.message_dict) == {"slot"}
+    with pytest.raises(TenantMismatch):
+        Booking.objects.filter(pk=minha.pk).update(professional=ken["professional"])
+    minha.delete()
+
     # Por fora do manager, as FK compostas (migration 0004) seguram no banco.
     for campo in ("professional", "customer", "service"):
         dados: dict[str, Any] = {
@@ -301,3 +365,28 @@ def test_reserva_nao_cruza_barbearia(
         assert Booking.objects.count() == 1
     assert Booking.objects.count() == 1
     assert Booking.all_tenants.count() == 2
+
+
+@pytest.fixture
+def admin_plataforma(db: None) -> User:
+    return User.objects.create_superuser("+5511999990000", "Hadouken!2026", name="Senna")
+
+
+def test_admin_avisa_quando_reativa_reserva_em_horario_ocupado(
+    admin_plataforma: User, guile: Professional, chun_li: User, corte: Service, client: Client
+) -> None:
+    cancelada = reservar(guile, chun_li, corte, "12:00", "12:30", status=BookingStatus.CANCELLED)
+    reservar(guile, chun_li, corte, "12:00", "12:30")
+
+    client.force_login(admin_plataforma)
+    url = f"/admin/scheduling/booking/{cancelada.pk}/change/"
+    response = client.post(
+        url, {"status": BookingStatus.CONFIRMED, "_continue": "1"}, HTTP_HOST="localhost"
+    )
+
+    # Em vez de 500, volta ao formulário com o aviso; a reserva segue cancelada.
+    assert response.status_code == 302 and response["Location"] == url
+    pagina = client.get(url, HTTP_HOST="localhost")
+    assert "Este horário já está reservado." in pagina.content.decode()
+    cancelada.refresh_from_db()
+    assert cancelada.status == BookingStatus.CANCELLED

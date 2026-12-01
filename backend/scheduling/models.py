@@ -18,8 +18,8 @@ duas reservas ativas do mesmo profissional nunca se cruzam, mesmo em transaçõe
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
-from datetime import time
-from typing import Any, ClassVar
+from datetime import UTC, datetime, time
+from typing import Any, ClassVar, cast
 
 from django.conf import settings
 from django.contrib.postgres.constraints import ExclusionConstraint
@@ -233,6 +233,11 @@ class BookingSource(models.TextChoices):
     PANEL = "painel", "painel"
 
 
+# `tstzrange` aceita `infinity` como borda "finita" (`upper_inf` é só para borda ausente): fora
+# desta faixa, que é a que o Python representa, o banco recusa (constraint `slot_finite`).
+SLOT_MIN = datetime(1, 1, 1, tzinfo=UTC)
+SLOT_MAX = datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+
 # Só estas ocupam o horário: cancelada, atendida e falta saem da constraint de exclusão
 # (atendida e falta já ficaram no passado; cancelada libera o horário na hora).
 ACTIVE_STATUSES = (BookingStatus.CONFIRMED, BookingStatus.PENDING_PAYMENT)
@@ -250,8 +255,23 @@ def validate_slot(value: Any) -> DateTimeTZRange:
         raise ValidationError({"slot": "Início e fim precisam ter fuso horário."})
     if value.upper <= value.lower:
         raise ValidationError({"slot": "O fim precisa ser depois do início."})
-    # Normaliza para `[)`: `[9h, 10h)` e `[10h, 11h)` encostam sem se cruzar.
-    return DateTimeTZRange(value.lower, value.upper, "[)")
+    # Normaliza em UTC e para `[)`: `[9h, 10h)` e `[10h, 11h)` encostam sem se cruzar.
+    return DateTimeTZRange(value.lower.astimezone(UTC), value.upper.astimezone(UTC), "[)")
+
+
+def validate_customer(customer_id: Any, tenant_id: Any) -> None:
+    """O cliente é desta barbearia. `User` não é `TenantModel`, então o TenantModel não confere.
+
+    Um id que não existe fica para a validação da FK (erro no campo), não para cá.
+    """
+    if customer_id is None:
+        return
+    user_model = cast(type[models.Model], Booking._meta.get_field("customer").related_model)
+    dono = (
+        user_model._base_manager.filter(pk=customer_id).values_list("tenant_id", flat=True).first()
+    )
+    if dono is not None and dono != tenant_id:
+        raise ValidationError({"customer": "O cliente não é desta barbearia."})
 
 
 class BookingQuerySet(ValidatingTenantQuerySet):
@@ -336,6 +356,10 @@ class Booking(ValidatedTenantModel):
                 name="scheduling_booking_slot_bounds",
             ),
             models.CheckConstraint(
+                condition=Q(slot__startswith__gte=SLOT_MIN, slot__endswith__lte=SLOT_MAX),
+                name="scheduling_booking_slot_finite",
+            ),
+            models.CheckConstraint(
                 condition=Q(status__in=BookingStatus.values), name="scheduling_booking_status_known"
             ),
             models.CheckConstraint(
@@ -344,7 +368,9 @@ class Booking(ValidatedTenantModel):
         ]
 
     def __str__(self) -> str:
-        return f"{self.professional_id} {self.slot.lower:%Y-%m-%d %H:%M}Z {self.status}"
+        inicio = self.slot.lower.astimezone(UTC) if self.slot and self.slot.lower else None
+        quando = f"{inicio:%Y-%m-%d %H:%M}Z" if inicio else "?"
+        return f"{self.professional_id} {quando} {self.status}"
 
     @property
     def is_active(self) -> bool:
@@ -353,10 +379,16 @@ class Booking(ValidatedTenantModel):
     def clean(self) -> None:
         super().clean()
         self.slot = validate_slot(self.slot)
-        # `customer` é `User`, não `TenantModel`: o TenantModel não confere o tenant dele.
-        tenant_id = self.tenant_id or require_tenant().pk
-        if self.customer_id is not None and self.customer.tenant_id != tenant_id:
-            raise ValidationError({"customer": "O cliente não é desta barbearia."})
+        validate_customer(self.customer_id, self.tenant_id or require_tenant().pk)
+
+    @classmethod
+    def validate_update(cls, kwargs: dict[str, Any]) -> None:
+        """`Booking.objects.update(customer=..., slot=...)` obedece às regras do `save()`."""
+        if "slot" in kwargs:
+            kwargs["slot"] = validate_slot(kwargs["slot"])
+        customer = kwargs.get("customer", kwargs.get("customer_id"))
+        if customer is not None:
+            validate_customer(getattr(customer, "pk", customer), require_tenant().pk)
 
     def validate_constraints(self, exclude: Collection[str] | None = None) -> None:
         """Como o do Django, menos a constraint de exclusão: essa fica para o banco.
