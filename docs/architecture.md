@@ -38,7 +38,7 @@ aplicação e o Postgres, RabbitMQ como broker do Celery, tudo em containers na 
 | --- | --- | --- | --- |
 | `config/` | pronto (#3) | `settings/base.py` comum, `dev.py` (compose, testes, CI) e `prod.py` (atrás de proxy TLS, `check --deploy` limpo); `urls.py` monta `/admin/` e `/api/v1/`; `API_DOCS_ENABLED` liga `/api/v1/schema` e `/api/v1/docs` | regra de negócio |
 | `core/` | pronto (#3) | `GET /api/v1/health`: 200 quando banco e Redis respondem, 503 quando algum falha; único endpoint que ignora tenant | virar "utils" genérico |
-| `tenants/` | pronto (#4) | model `Tenant` (`slug`, `name`, `timezone`, `theme` JSON, `is_active`); `TenantMiddleware` resolve pelo host e grava em `ContextVar`; `current_tenant()`; `TenantModel` com manager `objects` filtrado e `all_tenants` explícito; 404 para host desconhecido (exceto `/api/v1/health`); slugs reservados; `tenant_context()` para tasks e comandos | saber de usuários |
+| `tenants/` | pronto (#4) | model `Tenant` (`slug`, `name`, `timezone`, `theme` JSON, `is_active`); `TenantMiddleware` resolve pelo host e grava em `ContextVar`; `current_tenant()`; `TenantModel` com manager `objects` filtrado e `all_tenants` explícito; `save()`/`delete()`/`bulk_create()`/`bulk_update()`/`update()` recusam cruzar tenant, FK entre `TenantModel`s conferida no `save()`, `raw()` só pelo `all_tenants`; 404 para host desconhecido ou fora de `TENANT_BASE_DOMAINS` (exceto `/api/v1/health`); slugs reservados também por check constraint; `tenant_context()` para tasks e comandos | saber de usuários |
 | `accounts/` | issue #5 | `User` custom (`tenant` nulo = plataforma, `phone` E.164, `login_key` = `USERNAME_FIELD`, `role`), argon2, `TenantPhoneBackend`, middleware que derruba sessão de tenant errado, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/csrf`; admin e `createsuperuser` funcionando | cadastro público, recuperação de senha, verificação de telefone |
 | `frontend/` | issue #6 | shell da SPA com roteamento `/` (cliente) e `/painel`; tokens do `theme` do tenant aplicados como variáveis CSS no boot; cliente TS gerado do OpenAPI; tela de login | qualquer tela de agenda |
 | `infra/` | placeholder | compose de hml/prod (proxy, api, worker, beat, PgBouncer, RabbitMQ, Postgres, Redis, cloudflared), backup no R2 | nada na v0.1 |
@@ -52,9 +52,12 @@ Módulos previstos a partir da v0.2 (`catalog`, `scheduling`, `billing`, `club`,
 
 1. `SecurityMiddleware` → `SessionMiddleware` carregam a sessão do cookie, que o navegador
    só envia para o host exato (sem `Domain`).
-2. `TenantMiddleware` lê `request.get_host()`, extrai o primeiro rótulo, busca
-   `Tenant` ativo e o guarda no `ContextVar`. Host da plataforma deixa o tenant vazio; host
-   desconhecido responde 404 antes de qualquer view.
+2. `TenantMiddleware` lê `request.get_host()`: se for `<slug>.<base>` para um domínio de
+   `TENANT_BASE_DOMAINS`, busca o `Tenant` ativo e o guarda no `ContextVar`. Host da
+   plataforma (o domínio base, IP, host sem ponto, rótulo reservado) deixa o tenant vazio;
+   qualquer outro host (slug sem tenant ativo, dois níveis, domínio fora da lista) responde
+   404 antes de qualquer view. Domínio próprio de barbearia só com mapeamento explícito
+   (futuro), nunca deduzido do rótulo.
 3. `AuthenticationMiddleware` resolve `request.user`; o middleware de `accounts` (#5) confere
    `user.tenant_id == tenant.id` e, se não bater, encerra a sessão.
 4. `CsrfViewMiddleware` exige `X-CSRFToken` em métodos que escrevem.

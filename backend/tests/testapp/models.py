@@ -1,4 +1,4 @@
-"""Model de negócio mínimo, só para os testes do `TenantModel`. Não existe fora dos testes."""
+"""Models de negócio mínimos, só para os testes do `TenantModel`. Não existem fora dos testes."""
 
 from django.db import models
 
@@ -16,3 +16,13 @@ class Note(TenantModel):
 
     def __str__(self) -> str:
         return self.title
+
+
+class Tag(TenantModel):
+    """Aponta para outro `TenantModel`, para provar que a FK não cruza tenants."""
+
+    note = models.ForeignKey(Note, on_delete=models.CASCADE, related_name="tags")
+    label = models.CharField(max_length=30)
+
+    def __str__(self) -> str:
+        return self.label

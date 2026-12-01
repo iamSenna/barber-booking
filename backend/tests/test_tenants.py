@@ -1,8 +1,11 @@
 """Issue #4: tenant pelo host, contexto, manager filtrado e isolamento entre barbearias."""
 
+from typing import Any
+
 import pytest
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 from django.test import Client
 
 from tenants import (
@@ -12,9 +15,9 @@ from tenants import (
     require_tenant,
     tenant_context,
 )
-from tenants.middleware import host_label
+from tenants.middleware import HostKind, classify_host, host_label
 from tenants.models import Tenant
-from tests.testapp.models import Note
+from tests.testapp.models import Note, Tag
 
 HEALTH = "/api/v1/health"
 # Rota que existe em qualquer host e não exige login: serve para ver se o middleware deixou
@@ -58,6 +61,17 @@ def test_fuso_invalido_e_recusado() -> None:
     with pytest.raises(ValidationError) as excinfo:
         Tenant.objects.create(slug="ryu", name="x", timezone="Marte/Olympus")
     assert excinfo.value.error_dict["timezone"][0].code == "invalid_timezone"
+
+
+@pytest.mark.django_db
+def test_banco_tambem_recusa_slug_reservado_ou_invalido() -> None:
+    # bulk_create e update() não passam pelo save(): a check constraint segura.
+    for slug in ("admin", "Ryu", "-ryu"):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Tenant.objects.bulk_create([Tenant(slug=slug, name="x")])
+    ryu = Tenant.objects.create(slug="ryu", name="x")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Tenant.objects.filter(pk=ryu.pk).update(slug="www")
 
 
 def test_tenant_padrao(ryu: Tenant) -> None:
@@ -121,10 +135,20 @@ def test_host_label(host: str, label: str | None) -> None:
     assert host_label(host) == label
 
 
-def test_host_label_em_dominio_proprio(settings: object) -> None:
-    # Host permitido no ALLOWED_HOSTS mas fora dos domínios base: o primeiro rótulo decide.
-    assert host_label("ryu.barbeariadoryu.com.br") == "ryu"
-    assert host_label("www.barbeariadoryu.com.br") is None
+def test_host_fora_dos_dominios_base_e_desconhecido() -> None:
+    # Domínio próprio de barbearia só quando houver mapeamento explícito: hoje é desconhecido,
+    # nunca deduzido do primeiro rótulo.
+    assert classify_host("ryu.barbeariadoryu.com.br") == (HostKind.UNKNOWN, None)
+    assert classify_host("www.barbeariadoryu.com.br") == (HostKind.UNKNOWN, None)
+    assert classify_host("ryu.localhost") == (HostKind.TENANT, "ryu")
+    assert classify_host("localhost") == (HostKind.PLATFORM, None)
+
+
+def test_host_label_com_outro_dominio_base(settings: Any) -> None:
+    settings.TENANT_BASE_DOMAINS = ["agenda.example.com"]
+    assert host_label("ryu.agenda.example.com") == "ryu"
+    assert classify_host("agenda.example.com") == (HostKind.PLATFORM, None)
+    assert classify_host("ryu.localhost") == (HostKind.UNKNOWN, None)
 
 
 @pytest.mark.django_db
@@ -145,6 +169,16 @@ def test_host_da_plataforma_segue_sem_tenant(ryu: Tenant, client: Client) -> Non
 @pytest.mark.django_db
 def test_host_desconhecido_responde_404(client: Client) -> None:
     response = client.get(ADMIN_LOGIN, HTTP_HOST="ninguem.localhost")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Barbearia não encontrada."}
+
+
+@pytest.mark.django_db
+def test_host_fora_dos_dominios_base_responde_404(
+    ryu: Tenant, client: Client, settings: Any
+) -> None:
+    settings.ALLOWED_HOSTS = [*settings.ALLOWED_HOSTS, ".barbeariadoryu.com.br"]
+    response = client.get(ADMIN_LOGIN, HTTP_HOST="ryu.barbeariadoryu.com.br")
     assert response.status_code == 404
     assert response.json() == {"detail": "Barbearia não encontrada."}
 
@@ -231,9 +265,86 @@ def test_chave_de_negocio_e_composta_com_o_tenant(ryu: Tenant, ken: Tenant) -> N
 
 
 @pytest.mark.django_db
-def test_tenant_com_dados_nao_pode_ser_apagado(ryu: Tenant) -> None:
-    from django.db.models import ProtectedError
+def test_delete_de_instancia_recusa_outro_tenant(ryu: Tenant, ken: Tenant) -> None:
+    with tenant_context(ryu):
+        nota = Note.objects.create(title="corte")
+    with tenant_context(ken), pytest.raises(TenantMismatch):
+        nota.delete()
+    with pytest.raises(TenantRequired):
+        nota.delete()
+    with tenant_context(ryu):
+        nota.delete()
+    assert Note.all_tenants.count() == 0
 
+
+@pytest.mark.django_db
+def test_objeto_novo_com_pk_de_outro_tenant_nao_sobrescreve(ryu: Tenant, ken: Tenant) -> None:
+    with tenant_context(ryu):
+        nota_ryu = Note.objects.create(title="corte")
+    # pk vinda de fora (payload, URL): insere ou falha, nunca vira UPDATE na linha do Ryu.
+    with tenant_context(ken), pytest.raises(IntegrityError), transaction.atomic():
+        Note(pk=nota_ryu.pk, title="tomada").save()
+    with tenant_context(ryu):
+        nota_ryu.refresh_from_db()
+        assert nota_ryu.title == "corte"
+        assert nota_ryu.tenant == ryu
+
+
+@pytest.mark.django_db
+def test_fk_para_registro_de_outro_tenant_e_recusada(ryu: Tenant, ken: Tenant) -> None:
+    with tenant_context(ryu):
+        nota_ryu = Note.objects.create(title="corte")
+    with tenant_context(ken):
+        nota_ken = Note.objects.create(title="barba")
+        Tag.objects.create(note=nota_ken, label="ok")
+        # por instância e por id cru: as duas formas são conferidas
+        with pytest.raises(TenantMismatch):
+            Tag.objects.create(note=nota_ryu, label="cruzada")
+        with pytest.raises(TenantMismatch):
+            Tag(note_id=nota_ryu.pk, label="cruzada").save()
+        assert list(Tag.objects.values_list("label", flat=True)) == ["ok"]
+
+
+@pytest.mark.django_db
+def test_escritas_em_lote_nao_cruzam_tenant(ryu: Tenant, ken: Tenant) -> None:
+    with tenant_context(ryu):
+        nota_ryu = Note.objects.create(title="corte")
+
+    with tenant_context(ken):
+        # bulk_create preenche o tenant corrente e recusa objeto de outro
+        criadas = Note.objects.bulk_create([Note(title="barba"), Note(title="pezinho")])
+        assert {n.tenant_id for n in criadas} == {ken.pk}
+        with pytest.raises(TenantMismatch):
+            Note.objects.bulk_create([Note(tenant=ryu, title="plantada")])
+        # update()/bulk_update() não movem registro de tenant
+        with pytest.raises(TenantMismatch):
+            Note.objects.update(tenant=ryu)
+        with pytest.raises(TenantMismatch):
+            Note.objects.update(tenant_id=ryu.pk)
+        with pytest.raises(TenantMismatch):
+            Note.objects.bulk_update([nota_ryu], ["title"])
+        with pytest.raises(TenantMismatch):
+            Note.objects.bulk_update(criadas, ["tenant"])
+        criadas[0].title = "barba completa"
+        assert Note.objects.bulk_update(criadas, ["title"]) == 2
+
+    assert Note.all_tenants.filter(tenant=ryu).count() == 1
+    assert Note.all_tenants.filter(tenant=ken).count() == 2
+
+
+@pytest.mark.django_db
+def test_raw_no_manager_padrao_e_recusado(ryu: Tenant) -> None:
+    with tenant_context(ryu):
+        Note.objects.create(title="corte")
+        with pytest.raises(TenantMismatch):
+            Note.objects.raw("SELECT * FROM testapp_note")
+        # o caminho explícito continua aberto, com o filtro escrito à mão
+        rows = Note.all_tenants.raw("SELECT * FROM testapp_note WHERE tenant_id = %s", [ryu.pk])
+        assert [n.title for n in rows] == ["corte"]
+
+
+@pytest.mark.django_db
+def test_tenant_com_dados_nao_pode_ser_apagado(ryu: Tenant) -> None:
     with tenant_context(ryu):
         Note.objects.create(title="corte")
     with pytest.raises(ProtectedError):
