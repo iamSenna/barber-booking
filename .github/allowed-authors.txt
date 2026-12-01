@@ -1,0 +1,8 @@
+# E-mails permitidos como autor e committer de commits (um por linha).
+# Usado por scripts/check-authors.sh no CI de PR.
+
+# iamSenna
+127565614+iamSenna@users.noreply.github.com
+
+# GitHub, como committer de merges e commits feitos pela web
+noreply@github.com
