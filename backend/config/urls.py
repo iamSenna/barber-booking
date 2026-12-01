@@ -7,6 +7,7 @@ api_v1: list[URLPattern | URLResolver] = [
     path("", include("core.urls")),
     path("", include("tenants.urls")),
     path("", include("accounts.urls")),
+    path("", include("catalog.urls")),
 ]
 
 if settings.API_DOCS_ENABLED:

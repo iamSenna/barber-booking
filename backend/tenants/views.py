@@ -2,6 +2,7 @@
 
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -10,12 +11,24 @@ from rest_framework.views import APIView
 from core.serializers import DetailSerializer
 
 from .context import current_tenant
+from .models import Tenant
 from .serializers import TenantSerializer
 
 PLATFORM_HOST = {
     "detail": "Este endereço é da plataforma, não de uma barbearia.",
     "code": "platform_host",
 }
+
+
+def tenant_or_404() -> Tenant:
+    """Tenant do host; em host da plataforma, o mesmo 404 `platform_host` de `GET /tenant`.
+
+    Para views de negócio (catálogo, agenda) que só fazem sentido dentro de uma barbearia.
+    """
+    tenant = current_tenant()
+    if tenant is None:
+        raise NotFound(PLATFORM_HOST)
+    return tenant
 
 
 class TenantView(APIView):

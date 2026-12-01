@@ -120,17 +120,86 @@ def _check_same_tenant(objs: Iterable[TenantModel], tenant: Tenant) -> None:
             )
 
 
+def _related_mismatch(model: type[models.Model], field_name: str, related_tenant_id: Any) -> None:
+    raise TenantMismatch(
+        f"{model.__name__}.{field_name} aponta para um registro de outro tenant "
+        f"({related_tenant_id})"
+    )
+
+
+def _check_related_tenants(
+    model: type[TenantModel],
+    objs: Iterable[TenantModel],
+    tenant: Tenant,
+    only: Iterable[str] | None = None,
+) -> None:
+    """Toda FK para outro `TenantModel`, em todos os objetos, aponta para `tenant`.
+
+    Uma consulta por FK, não por objeto, para servir também às escritas em lote (o caminho do
+    `ManyToManyField.set()/add()` com `through` passa por `bulk_create()`). `only` limita aos
+    campos nomeados (`bulk_update()`).
+    """
+    fields = _tenant_fk_fields(model)
+    if only is not None:
+        wanted = set(only)
+        fields = [f for f in fields if f.name in wanted or f.attname in wanted]
+    for field in fields:
+        pending: set[Any] = set()
+        for obj in objs:
+            related_id = getattr(obj, field.attname)
+            if related_id is None:
+                continue
+            if field.is_cached(obj):
+                if getattr(obj, field.name).tenant_id != tenant.pk:
+                    _related_mismatch(model, field.name, getattr(obj, field.name).tenant_id)
+            else:
+                pending.add(related_id)
+        if pending:
+            # `_tenant_fk_fields` já garantiu que o alvo é um TenantModel.
+            related_model = cast(type[TenantModel], field.related_model)
+            found = dict(
+                related_model.all_tenants.filter(pk__in=pending).values_list("pk", "tenant_id")
+            )
+            for related_id in pending:
+                if found.get(related_id) != tenant.pk:
+                    _related_mismatch(model, field.name, found.get(related_id))
+
+
+def _related_tenant_id(field: models.ForeignKey[Any, Any], value: Any) -> Any:
+    """Tenant do alvo de uma FK dado como instância ou como id (para `update(fk=...)`)."""
+    if value is None:
+        return None
+    if isinstance(value, models.Model):
+        return getattr(value, "tenant_id", None)
+    related_model = cast(type[TenantModel], field.related_model)
+    return related_model.all_tenants.filter(pk=value).values_list("tenant_id", flat=True).first()
+
+
 class TenantQuerySet(QuerySet[Any]):
-    """QuerySet já filtrado pelo tenant corrente, que também protege as escritas em lote."""
+    """QuerySet já filtrado pelo tenant corrente, que também protege as escritas em lote.
+
+    Nenhum caminho de escrita pelo manager padrão muda o tenant de um registro nem o liga,
+    por FK, a um registro de outro tenant: `update()`, `bulk_create()` e `bulk_update()`
+    conferem as FKs para outros `TenantModel` como o `save()` faz.
+    """
 
     def update(self, **kwargs: Any) -> int:
         if "tenant" in kwargs or "tenant_id" in kwargs:
             raise TenantMismatch("não se move registro de tenant com update()")
+        current = require_tenant()
+        for field in _tenant_fk_fields(self.model):
+            for key in (field.name, field.attname):
+                if key in kwargs and kwargs[key] is not None:
+                    related_tenant_id = _related_tenant_id(field, kwargs[key])
+                    if related_tenant_id != current.pk:
+                        _related_mismatch(self.model, field.name, related_tenant_id)
         return super().update(**kwargs)
 
     def bulk_create(self, objs: Iterable[Any], *args: Any, **kwargs: Any) -> list[Any]:
         objs = list(objs)
-        _check_same_tenant(objs, require_tenant())
+        current = require_tenant()
+        _check_same_tenant(objs, current)
+        _check_related_tenants(self.model, objs, current)
         return super().bulk_create(objs, *args, **kwargs)
 
     def bulk_update(
@@ -140,15 +209,19 @@ class TenantQuerySet(QuerySet[Any]):
         if "tenant" in fields or "tenant_id" in fields:
             raise TenantMismatch("não se move registro de tenant com bulk_update()")
         objs = list(objs)
-        _check_same_tenant(objs, require_tenant())
+        current = require_tenant()
+        _check_same_tenant(objs, current)
+        _check_related_tenants(self.model, objs, current, only=fields)
         return super().bulk_update(objs, fields, *args, **kwargs)
 
 
 class TenantManager(models.Manager[TenantModelT]):
     """Manager padrão: só enxerga o tenant corrente e recusa operar sem um ativo."""
 
+    queryset_class: type[TenantQuerySet] = TenantQuerySet
+
     def get_queryset(self) -> TenantQuerySet:
-        qs: TenantQuerySet = TenantQuerySet(self.model, using=self._db)
+        qs: TenantQuerySet = self.queryset_class(self.model, using=self._db)
         return qs.filter(tenant=require_tenant())
 
     def raw(self, *args: Any, **kwargs: Any) -> Any:
@@ -182,7 +255,7 @@ class TenantModel(models.Model):
     def save(self, *args: Any, **kwargs: Any) -> None:
         current = require_tenant()
         _check_same_tenant([self], current)
-        self._check_related_tenants(current)
+        _check_related_tenants(type(self), [self], current)
         if self._state.adding and self.pk is not None:
             # Objeto novo com pk informada: insere ou falha, em vez de atualizar (e tomar)
             # uma linha de outro tenant com essa pk.
@@ -197,24 +270,3 @@ class TenantModel(models.Model):
                 f"mas o corrente é {current.pk}"
             )
         return super().delete(*args, **kwargs)
-
-    def _check_related_tenants(self, current: Tenant) -> None:
-        for field in _tenant_fk_fields(type(self)):
-            related_id = getattr(self, field.attname)
-            if related_id is None:
-                continue
-            if field.is_cached(self):
-                related_tenant_id = getattr(self, field.name).tenant_id
-            else:
-                # `_tenant_fk_fields` já garantiu que o alvo é um TenantModel.
-                related_model = cast(type[TenantModel], field.related_model)
-                related_tenant_id = (
-                    related_model.all_tenants.filter(pk=related_id)
-                    .values_list("tenant_id", flat=True)
-                    .first()
-                )
-            if related_tenant_id != current.pk:
-                raise TenantMismatch(
-                    f"{type(self).__name__}.{field.name} aponta para um registro "
-                    f"de outro tenant ({related_tenant_id})"
-                )

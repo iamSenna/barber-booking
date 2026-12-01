@@ -12,6 +12,7 @@ from typing import Any, ClassVar
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
+from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models import CharField, F, Q, Value
@@ -152,6 +153,27 @@ class User(AbstractBaseUser, PermissionsMixin):
         super().clean()
         self.phone = self.phone.strip()
         self.login_key = make_login_key(self.tenant_id, self.phone)
+        if self.pk is not None and self.role == Role.CLIENT and self._has_active_professional():
+            raise ValidationError(
+                {
+                    "role": "Esta conta está ligada a um profissional ativo do catálogo; "
+                    "desative o profissional antes de torná-la cliente."
+                }
+            )
+
+    def _has_active_professional(self) -> bool:
+        """Relação reversa do catálogo (`Professional.user`), lida do banco, não do cache.
+
+        Enquanto houver um profissional ativo ligado a esta conta, ela não volta a ser
+        cliente, senão o catálogo listaria um "profissional" que não pode nem entrar na agenda.
+        """
+        try:
+            field: Any = type(self)._meta.get_field("professional")
+        except FieldDoesNotExist:
+            return False
+        professional: type[models.Model] = field.related_model
+        # `_base_manager` não filtra por tenant: isto roda no admin da plataforma, sem tenant.
+        return bool(professional._base_manager.filter(user_id=self.pk, is_active=True).exists())
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         # Vale para admin, shell, createsuperuser e services: a chave e as validações

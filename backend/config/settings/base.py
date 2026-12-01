@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "core",
     "tenants",
     "accounts",
+    "catalog",
 ]
 
 MIDDLEWARE = [

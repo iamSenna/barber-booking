@@ -78,6 +78,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/professionals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Profissionais (dono vê todos; público só os ativos) */
+        get: operations["catalog_professionals_list"];
+        put?: never;
+        /** Criar profissional (dono) */
+        post: operations["catalog_professionals_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/professionals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Um profissional */
+        get: operations["catalog_professionals_retrieve"];
+        /** Editar profissional (dono) */
+        put: operations["catalog_professionals_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Editar parte do profissional (dono) */
+        patch: operations["catalog_professionals_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/catalog/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serviços (dono vê todos; público só os ativos) */
+        get: operations["catalog_services_list"];
+        put?: never;
+        /** Criar serviço (dono) */
+        post: operations["catalog_services_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/services/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Um serviço */
+        get: operations["catalog_services_retrieve"];
+        /** Editar serviço (dono) */
+        put: operations["catalog_services_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Editar parte do serviço (dono) */
+        patch: operations["catalog_services_partial_update"];
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -154,6 +228,45 @@ export interface components {
             phone: string;
             password: string;
         };
+        /** @description Quem atende na barbearia do host. */
+        PatchedProfessional: {
+            readonly id?: number;
+            /** @description Conta de login (papel profissional ou dono). Vazio: profissional sem login. */
+            user?: number | null;
+            /** Nome de exibição */
+            display_name?: string;
+            /** Ativo */
+            is_active?: boolean;
+        };
+        /** @description Um serviço do catálogo, com a restrição de quem o atende. */
+        PatchedService: {
+            readonly id?: number;
+            /** Nome */
+            name?: string;
+            /** Duração (min) */
+            duration_minutes?: number;
+            /**
+             * Preço
+             * Format: decimal
+             */
+            price?: string;
+            /** Ativo */
+            is_active?: boolean;
+            /** @description Restringe quem atende este serviço. Vazio: qualquer profissional ativo. */
+            professional_ids?: number[];
+            /** @description Há restrição de profissionais. Na leitura pública `professional_ids` traz só os ativos: restrito com a lista vazia significa que ninguém atende no momento. */
+            readonly is_restricted?: boolean;
+        };
+        /** @description Quem atende na barbearia do host. */
+        Professional: {
+            readonly id: number;
+            /** @description Conta de login (papel profissional ou dono). Vazio: profissional sem login. */
+            user?: number | null;
+            /** Nome de exibição */
+            display_name: string;
+            /** Ativo */
+            is_active?: boolean;
+        };
         /**
          * @description * `client` - cliente
          *     * `professional` - profissional
@@ -161,6 +274,25 @@ export interface components {
          * @enum {string}
          */
         RoleEnum: "client" | "professional" | "owner";
+        /** @description Um serviço do catálogo, com a restrição de quem o atende. */
+        Service: {
+            readonly id: number;
+            /** Nome */
+            name: string;
+            /** Duração (min) */
+            duration_minutes: number;
+            /**
+             * Preço
+             * Format: decimal
+             */
+            price: string;
+            /** Ativo */
+            is_active?: boolean;
+            /** @description Restringe quem atende este serviço. Vazio: qualquer profissional ativo. */
+            professional_ids?: number[];
+            /** @description Há restrição de profissionais. Na leitura pública `professional_ids` traz só os ativos: restrito com a lista vazia significa que ninguém atende no momento. */
+            readonly is_restricted: boolean;
+        };
         /** @description O que a SPA precisa no boot: quem é a barbearia do host e os tokens do tema. */
         Tenant: {
             readonly slug: string;
@@ -303,6 +435,244 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Detail"];
+                };
+            };
+        };
+    };
+    catalog_professionals_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Professional"][];
+                };
+            };
+        };
+    };
+    catalog_professionals_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Professional"];
+                "application/x-www-form-urlencoded": components["schemas"]["Professional"];
+                "multipart/form-data": components["schemas"]["Professional"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Professional"];
+                };
+            };
+        };
+    };
+    catalog_professionals_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Professional"];
+                };
+            };
+        };
+    };
+    catalog_professionals_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Professional"];
+                "application/x-www-form-urlencoded": components["schemas"]["Professional"];
+                "multipart/form-data": components["schemas"]["Professional"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Professional"];
+                };
+            };
+        };
+    };
+    catalog_professionals_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedProfessional"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedProfessional"];
+                "multipart/form-data": components["schemas"]["PatchedProfessional"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Professional"];
+                };
+            };
+        };
+    };
+    catalog_services_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"][];
+                };
+            };
+        };
+    };
+    catalog_services_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Service"];
+                "application/x-www-form-urlencoded": components["schemas"]["Service"];
+                "multipart/form-data": components["schemas"]["Service"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"];
+                };
+            };
+        };
+    };
+    catalog_services_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"];
+                };
+            };
+        };
+    };
+    catalog_services_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Service"];
+                "application/x-www-form-urlencoded": components["schemas"]["Service"];
+                "multipart/form-data": components["schemas"]["Service"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"];
+                };
+            };
+        };
+    };
+    catalog_services_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedService"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedService"];
+                "multipart/form-data": components["schemas"]["PatchedService"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Service"];
                 };
             };
         };
