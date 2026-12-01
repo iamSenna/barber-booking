@@ -41,3 +41,24 @@ As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev 
 | `DJANGO_SECRET_KEY` | valor fixo de dev | nunca use fora de dev |
 | `DJANGO_DEBUG` | `1` | |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,.localhost,127.0.0.1` | inclui os subdomínios `*.localhost` dos tenants |
+
+## CI
+
+Todo PR para a `main` roda o workflow `.github/workflows/ci.yml`:
+
+- `backend`: ruff (lint e formatação), mypy e pytest com Postgres 16
+- `frontend`: lint, typecheck e build (`npm run lint`, `npm run typecheck`, `npm run build`); até o app existir (issue #6) o job passa sem rodar nada
+- `gitleaks`: procura segredos no histórico inteiro
+- `autoria`: autor e committer de cada commit do PR precisam estar em `.github/allowed-authors.txt`
+
+Para rodar as checagens do backend na sua máquina:
+
+```sh
+cd backend
+pip install -r requirements-dev.txt
+ruff check . && ruff format --check . && mypy . && pytest
+```
+
+O mypy e o pytest leem as mesmas variáveis do compose (`DJANGO_SECRET_KEY`, `POSTGRES_*`); para o pytest, com `make up` rodando, use `POSTGRES_HOST=localhost`.
+
+A checagem de autoria também roda local: `scripts/check-authors.sh origin/main HEAD`.
