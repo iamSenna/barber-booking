@@ -8,17 +8,19 @@ from django.db.models import QuerySet
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import serializers, viewsets
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.request import Request
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import Role
 from accounts.permissions import has_role, is_owner
-from catalog.models import Professional
+from catalog.models import Professional, Service
 from tenants.views import tenant_or_404
 
 from .models import Availability, AvailabilityException
-from .serializers import AvailabilityExceptionSerializer, AvailabilitySerializer
+from .selectors import PASSO_PADRAO, horarios_livres
+from .serializers import AvailabilityExceptionSerializer, AvailabilitySerializer, SlotsSerializer
 
 PROFESSIONAL_PARAM = OpenApiParameter(
     "professional", int, description="Só a agenda deste profissional."
@@ -125,3 +127,77 @@ class AvailabilityExceptionViewSet(AgendaViewSet):
         if fim is not None:
             queryset = queryset.filter(date__lte=fim)
         return queryset
+
+
+SERVICE_PARAM = OpenApiParameter("service", int, required=True, description="Id do serviço.")
+DAY_PARAM = OpenApiParameter("day", date, required=True, description="Dia, AAAA-MM-DD.")
+
+
+@extend_schema(
+    summary="Horários livres de um dia (público)",
+    description=(
+        "Horários em que o serviço cabe: dentro da disponibilidade, sem cruzar reserva ativa, "
+        "respeitando a antecedência mínima e o horizonte da barbearia. Sem `professional`, "
+        "todos os que atendem o serviço. No passado ou fora do horizonte, lista vazia."
+    ),
+    parameters=[SERVICE_PARAM, DAY_PARAM, PROFESSIONAL_PARAM],
+    responses=SlotsSerializer,
+    auth=[],
+)
+class SlotsView(APIView):
+    """`GET /slots?service=&professional=&day=` (issue #15): o que o cliente escolhe."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request: Request) -> Response:
+        tenant = tenant_or_404()
+        service = self._service(request)
+        day = _data(request, "day")
+        if day is None:
+            raise serializers.ValidationError({"day": "Informe o dia, AAAA-MM-DD."})
+        fuso = tenant.tzinfo
+        slots = sorted(
+            (slot.inicio, slot.fim, professional.pk)
+            for professional in self._profissionais(request, service)
+            for slot in horarios_livres(professional, service, day)
+        )
+        return Response(
+            {
+                "day": day.isoformat(),
+                "timezone": tenant.timezone,
+                "step_minutes": int(PASSO_PADRAO.total_seconds() // 60),
+                "slots": [
+                    {
+                        "start": inicio.astimezone(fuso).isoformat(),
+                        "end": fim.astimezone(fuso).isoformat(),
+                        "professional": pk,
+                    }
+                    for inicio, fim, pk in slots
+                ],
+            }
+        )
+
+    def _service(self, request: Request) -> Service:
+        valor = request.query_params.get("service", "")
+        if not valor.isdigit():
+            raise serializers.ValidationError({"service": "Informe o id do serviço."})
+        service: Service | None = Service.objects.filter(pk=int(valor), is_active=True).first()
+        if service is None:
+            raise serializers.ValidationError({"service": "Serviço não encontrado."})
+        return service
+
+    def _profissionais(self, request: Request, service: Service) -> list[Professional]:
+        # Serviço sem restrição: qualquer profissional ativo; restrito: só os apontados.
+        elegiveis = Professional.objects.filter(is_active=True)
+        if service.professionals.exists():
+            elegiveis = elegiveis.filter(services=service)
+        valor = request.query_params.get("professional")
+        if valor:
+            if not valor.isdigit():
+                raise serializers.ValidationError({"professional": "Informe o id."})
+            elegiveis = elegiveis.filter(pk=int(valor))
+            if not elegiveis.exists():
+                raise serializers.ValidationError(
+                    {"professional": "Profissional não encontrado ou não atende este serviço."}
+                )
+        return list(elegiveis.select_related("tenant"))

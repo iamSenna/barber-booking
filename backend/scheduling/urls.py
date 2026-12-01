@@ -1,6 +1,7 @@
+from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from .views import AvailabilityExceptionViewSet, AvailabilityViewSet
+from .views import AvailabilityExceptionViewSet, AvailabilityViewSet, SlotsView
 
 router = SimpleRouter(trailing_slash=False)
 router.register(
@@ -12,4 +13,4 @@ router.register(
     basename="scheduling-availability-exception",
 )
 
-urlpatterns = router.urls
+urlpatterns = [path("slots", SlotsView.as_view(), name="scheduling-slots"), *router.urls]

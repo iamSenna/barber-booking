@@ -248,6 +248,26 @@ export interface paths {
         patch: operations["scheduling_availability_exceptions_partial_update"];
         trace?: never;
     };
+    "/api/v1/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Horários livres de um dia (público)
+         * @description Horários em que o serviço cabe: dentro da disponibilidade, sem cruzar reserva ativa, respeitando a antecedência mínima e o horizonte da barbearia. Sem `professional`, todos os que atendem o serviço. No passado ou fora do horizonte, lista vazia.
+         */
+        get: operations["slots_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenant": {
         parameters: {
             query?: never;
@@ -450,6 +470,29 @@ export interface components {
             professional_ids?: number[];
             /** @description Há restrição de profissionais. Na leitura pública `professional_ids` traz só os ativos: restrito com a lista vazia significa que ninguém atende no momento. */
             readonly is_restricted: boolean;
+        };
+        /** @description Um horário livre, no fuso da barbearia (com offset). */
+        Slot: {
+            /**
+             * Format: date-time
+             * @description Início, no fuso da barbearia.
+             */
+            start: string;
+            /**
+             * Format: date-time
+             * @description Fim, no fuso da barbearia.
+             */
+            end: string;
+            /** @description Profissional que atende nesse horário. */
+            professional: number;
+        };
+        /** @description Resposta de `GET /slots` (#15): só leitura, montada pela view. */
+        Slots: {
+            /** Format: date */
+            day: string;
+            timezone: string;
+            step_minutes: number;
+            slots: components["schemas"]["Slot"][];
         };
         /** @description O que a SPA precisa no boot: quem é a barbearia do host e os tokens do tema. */
         Tenant: {
@@ -1157,6 +1200,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AvailabilityException"];
+                };
+            };
+        };
+    };
+    slots_retrieve: {
+        parameters: {
+            query: {
+                /** @description Dia, AAAA-MM-DD. */
+                day: string;
+                /** @description Só a agenda deste profissional. */
+                professional?: number;
+                /** @description Id do serviço. */
+                service: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Slots"];
                 };
             };
         };
