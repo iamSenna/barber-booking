@@ -1,0 +1,353 @@
+{
+    "openapi": "3.0.3",
+    "info": {
+        "title": "barber-booking API",
+        "version": "0.1.0",
+        "description": "Agendamento online para barbearias."
+    },
+    "paths": {
+        "/api/v1/auth/csrf": {
+            "get": {
+                "operationId": "auth_csrf_retrieve",
+                "description": "Garante o cookie `csrftoken`; a SPA chama antes do primeiro POST.",
+                "summary": "Cookie CSRF",
+                "tags": [
+                    "auth"
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/login": {
+            "post": {
+                "operationId": "auth_login_create",
+                "description": "Login por telefone e senha dentro da barbearia do host.",
+                "summary": "Login",
+                "tags": [
+                    "auth"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Login"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Login"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Login"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "429": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/logout": {
+            "post": {
+                "operationId": "auth_logout_create",
+                "summary": "Logout",
+                "tags": [
+                    "auth"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No response body"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/me": {
+            "get": {
+                "operationId": "auth_me_retrieve",
+                "summary": "Conta da sessão atual",
+                "tags": [
+                    "auth"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/health": {
+            "get": {
+                "operationId": "health_retrieve",
+                "description": "Responde 200 quando o banco e o Redis respondem, 503 quando algum falha.",
+                "summary": "Health check",
+                "tags": [
+                    "health"
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Health"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Health"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/tenant": {
+            "get": {
+                "operationId": "tenant_retrieve",
+                "description": "Pública: o cliente ainda não tem conta quando abre o link da barbearia.\n\nHost de tenant → 200 com slug, nome, fuso e `theme`. Host da plataforma → 404, para a\nSPA saber que ali não há barbearia. Host desconhecido nem chega aqui (middleware).",
+                "summary": "Barbearia do host",
+                "tags": [
+                    "tenant"
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Tenant"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "Detail": {
+                "type": "object",
+                "description": "Corpo padrão das respostas só com mensagem (`{\"detail\": \"...\"}`).",
+                "properties": {
+                    "detail": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "detail"
+                ]
+            },
+            "Health": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "$ref": "#/components/schemas/HealthStateEnum"
+                    },
+                    "checks": {
+                        "$ref": "#/components/schemas/HealthChecks"
+                    }
+                },
+                "required": [
+                    "checks",
+                    "status"
+                ]
+            },
+            "HealthChecks": {
+                "type": "object",
+                "properties": {
+                    "database": {
+                        "$ref": "#/components/schemas/HealthStateEnum"
+                    },
+                    "cache": {
+                        "$ref": "#/components/schemas/HealthStateEnum"
+                    }
+                },
+                "required": [
+                    "cache",
+                    "database"
+                ]
+            },
+            "HealthStateEnum": {
+                "enum": [
+                    "ok",
+                    "error"
+                ],
+                "type": "string",
+                "description": "* `ok` - ok\n* `error` - error"
+            },
+            "Login": {
+                "type": "object",
+                "properties": {
+                    "phone": {
+                        "type": "string",
+                        "maxLength": 16
+                    },
+                    "password": {
+                        "type": "string",
+                        "writeOnly": true,
+                        "maxLength": 128
+                    }
+                },
+                "required": [
+                    "password",
+                    "phone"
+                ]
+            },
+            "RoleEnum": {
+                "enum": [
+                    "client",
+                    "professional",
+                    "owner"
+                ],
+                "type": "string",
+                "description": "* `client` - cliente\n* `professional` - profissional\n* `owner` - dono"
+            },
+            "Tenant": {
+                "type": "object",
+                "description": "O que a SPA precisa no boot: quem é a barbearia do host e os tokens do tema.",
+                "properties": {
+                    "slug": {
+                        "type": "string",
+                        "readOnly": true,
+                        "pattern": "^[-a-zA-Z0-9_]+$"
+                    },
+                    "name": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "timezone": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "theme": {
+                        "readOnly": true
+                    }
+                },
+                "required": [
+                    "name",
+                    "slug",
+                    "theme",
+                    "timezone"
+                ]
+            },
+            "User": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "phone": {
+                        "type": "string",
+                        "readOnly": true,
+                        "title": "Telefone"
+                    },
+                    "name": {
+                        "type": "string",
+                        "readOnly": true,
+                        "title": "Nome"
+                    },
+                    "role": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/RoleEnum"
+                            }
+                        ],
+                        "readOnly": true,
+                        "title": "Papel"
+                    }
+                },
+                "required": [
+                    "id",
+                    "name",
+                    "phone",
+                    "role"
+                ]
+            }
+        },
+        "securitySchemes": {
+            "cookieAuth": {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": "sessionid"
+            }
+        }
+    }
+}

@@ -13,7 +13,7 @@ versões seguintes fica no documento "Plano v0.1 → v0.4" e nas milestones do r
 navegador em ryu.localhost
         │
         ▼
-  frontend/  SPA React + Vite + TS  (issue #6)
+  frontend/  SPA React + Vite + TS  (#6)
         │  /api/v1, JSON, cookie de sessão + X-CSRFToken
         ▼
   backend/  Django + DRF ─────────────────────────────┐
@@ -40,7 +40,7 @@ aplicação e o Postgres, RabbitMQ como broker do Celery, tudo em containers na 
 | `core/` | pronto (#3) | `GET /api/v1/health`: 200 quando banco e Redis respondem, 503 quando algum falha; único endpoint que ignora tenant | virar "utils" genérico |
 | `tenants/` | pronto (#4) | model `Tenant` (`slug`, `name`, `timezone`, `theme` JSON, `is_active`); `TenantMiddleware` resolve pelo host e grava em `ContextVar`; `current_tenant()`; `TenantModel` com manager `objects` filtrado e `all_tenants` explícito; `save()`/`delete()`/`bulk_create()`/`bulk_update()`/`update()` recusam cruzar tenant, FK entre `TenantModel`s conferida no `save()`, `raw()` só pelo `all_tenants`; 404 para host desconhecido ou fora de `TENANT_BASE_DOMAINS` (exceto `/api/v1/health`); slugs reservados também por check constraint; `tenant_context()` para tasks e comandos | saber de usuários |
 | `accounts/` | pronto (#5) | `User` custom (`tenant` nulo = plataforma, `phone` E.164, `login_key` = `USERNAME_FIELD`, `role`; um telefone por barbearia e `is_staff` só na plataforma, por constraint), argon2, `TenantPhoneBackend` (tenant do host, nunca do cliente), `TenantSessionMiddleware` que encerra sessão de tenant errado, `GET /auth/csrf`, `POST /auth/login` (CSRF obrigatório), `POST /auth/logout`, `GET /auth/me`; admin e `createsuperuser` (pede o telefone) funcionando | cadastro público, recuperação de senha, verificação de telefone, token para app |
-| `frontend/` | issue #6 | shell da SPA com roteamento `/` (cliente) e `/painel`; tokens do `theme` do tenant aplicados como variáveis CSS no boot; cliente TS gerado do OpenAPI; tela de login | qualquer tela de agenda |
+| `frontend/` | pronto (#6) | SPA React + Vite + TS servida pelo serviço `web` do compose (`ryu.localhost:5173`, proxy de `/api` mantendo o Host); `GET /api/v1/tenant` no boot e `theme` aplicado como variáveis CSS antes da primeira tela (chave aninhada → `--a-b`, valores padrão em `tokens.css`); cliente `openapi-fetch` tipado por `schema.d.ts`, gerado de `frontend/openapi.json` (um teste do back compara com o schema real); rotas `/` (login e saudação) e `/painel` (recusa conta de cliente); host da plataforma mostra aviso | qualquer tela de agenda, cadastro, recuperação de senha |
 | `infra/` | placeholder | compose de hml/prod (proxy, api, worker, beat, PgBouncer, RabbitMQ, Postgres, Redis, cloudflared), backup no R2 | nada na v0.1 |
 | `docs/adr/` | esta issue (#7) | uma decisão por arquivo, numerada | diário de trabalho |
 
