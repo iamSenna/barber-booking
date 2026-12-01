@@ -11,14 +11,10 @@ from accounts.models import Role, User
 from catalog.models import Professional, Service, ServiceProfessional
 from tenants import tenant_context
 from tenants.models import Tenant
+from tests.support import KEN, RYU, SENHA, Api, ids
 
-CSRF = "/api/v1/auth/csrf"
-LOGIN = "/api/v1/auth/login"
 PROFESSIONALS = "/api/v1/catalog/professionals"
 SERVICES = "/api/v1/catalog/services"
-RYU = "ryu.localhost"
-KEN = "ken.localhost"
-SENHA = "corte-e-barba-2026"
 CORTE = {"name": "Corte", "duration_minutes": 30, "price": "35.00"}
 
 
@@ -61,48 +57,6 @@ def dono_ken(ken: Tenant) -> User:
     return User.objects.create_user(
         "+5511999990001", SENHA, tenant=ken, role=Role.OWNER, name="Ken"
     )
-
-
-class Api:
-    """Cliente HTTP de um host, com login real (CSRF + sessão) e o token renovado por chamada."""
-
-    def __init__(self, host: str, user: User | None = None) -> None:
-        self.client = Client()
-        self.host = host
-        if user is not None:
-            self.client.get(CSRF, HTTP_HOST=host)
-            resposta = self.client.post(
-                LOGIN,
-                {"phone": user.phone, "password": SENHA},
-                content_type="application/json",
-                HTTP_HOST=host,
-                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
-            )
-            assert resposta.status_code == 200, resposta.content
-
-    def get(self, url: str) -> Any:
-        return self.client.get(url, HTTP_HOST=self.host)
-
-    def send(self, method: str, url: str, data: Any) -> Any:
-        if "csrftoken" not in self.client.cookies:
-            self.client.get(CSRF, HTTP_HOST=self.host)
-        return getattr(self.client, method)(
-            url,
-            data,
-            content_type="application/json",
-            HTTP_HOST=self.host,
-            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
-        )
-
-    def post(self, url: str, data: Any) -> Any:
-        return self.send("post", url, data)
-
-    def patch(self, url: str, data: Any) -> Any:
-        return self.send("patch", url, data)
-
-
-def ids(resposta: Any) -> list[int]:
-    return [item["id"] for item in resposta.json()]
 
 
 # --- dono: cria, edita, desativa -----------------------------------------------------------
