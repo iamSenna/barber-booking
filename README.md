@@ -34,6 +34,8 @@ A api sobe em http://localhost:8000:
 - `/api/v1/docs`: Swagger UI; o OpenAPI fica em `/api/v1/schema`
 - `/admin/`: admin do Django
 
+Cada barbearia é um tenant resolvido pelo host (ADR 0002): `http://ryu.localhost:8000` atende o tenant de slug `ryu`, `http://localhost:8000` é a plataforma (sem tenant) e um subdomínio sem tenant ativo responde 404. Crie o primeiro tenant pelo admin ou pelo shell: `make shell` e `Tenant.objects.create(slug="ryu", name="Barbearia do Ryu")`. Rótulos `www`, `api`, `admin`, `painel`, `hml`, `static` e `media` são reservados.
+
 Na subida ela roda as migrations. O código de `backend/` é montado no container, então o servidor recarrega sozinho quando você salva um arquivo.
 
 As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev e podem ser trocados com variáveis de ambiente (exportadas no shell ou num arquivo de ambiente na raiz, que fica fora do git; há um exemplo com os valores de dev na raiz para copiar):
@@ -47,12 +49,13 @@ As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev 
 | `DJANGO_SECRET_KEY` | valor fixo de dev | nunca use fora de dev |
 | `DJANGO_DEBUG` | `1` | |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,.localhost,127.0.0.1` | inclui os subdomínios `*.localhost` dos tenants |
+| `TENANT_BASE_DOMAINS` | `localhost,127.0.0.1` | domínios cujo primeiro subdomínio é o slug da barbearia (`ryu.localhost` → `ryu`); o próprio domínio base é a plataforma |
 
 ### Settings
 
 `backend/config/settings/` tem `base.py` (comum), `dev.py` (compose, testes e CI) e `prod.py` (atrás de proxy com TLS). O `manage.py` usa `dev` por padrão; `wsgi.py` e `asgi.py` usam `prod`. Para trocar, defina `DJANGO_SETTINGS_MODULE`.
 
-Em prod, além das variáveis acima: `DJANGO_ALLOWED_HOSTS` precisa ser definida (sem padrão: vazia, toda requisição dá 400), `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECURE_HSTS_SECONDS` (padrão `3600`), `DJANGO_SECURE_HSTS_PRELOAD` (padrão `0`), `DJANGO_API_DOCS_ENABLED` (padrão `0`, esconde schema e docs) e `DJANGO_CONN_MAX_AGE` (padrão `60`).
+Em prod, além das variáveis acima: `TENANT_BASE_DOMAINS` recebe o domínio real (`<dominio>`), `DJANGO_ALLOWED_HOSTS` precisa ser definida (sem padrão: vazia, toda requisição dá 400), `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECURE_HSTS_SECONDS` (padrão `3600`), `DJANGO_SECURE_HSTS_PRELOAD` (padrão `0`), `DJANGO_API_DOCS_ENABLED` (padrão `0`, esconde schema e docs) e `DJANGO_CONN_MAX_AGE` (padrão `60`).
 
 ## CI
 
@@ -71,6 +74,6 @@ pip install -r requirements-dev.txt
 ruff check . && ruff format --check . && mypy . && pytest
 ```
 
-O mypy e o pytest leem as mesmas variáveis do compose (`DJANGO_SECRET_KEY`, `POSTGRES_*`, `REDIS_URL`); para o pytest, com `make up` rodando, use `POSTGRES_HOST=localhost` e `REDIS_URL=redis://localhost:6379/0`.
+Os testes usam `config.settings.test` (o `dev` mais `tests.testapp`, um model mínimo que prova o isolamento do `TenantModel`). O mypy e o pytest leem as mesmas variáveis do compose (`DJANGO_SECRET_KEY`, `POSTGRES_*`, `REDIS_URL`); para o pytest, com `make up` rodando, use `POSTGRES_HOST=localhost` e `REDIS_URL=redis://localhost:6379/0`.
 
 A checagem de autoria também roda local: `scripts/check-authors.sh origin/main HEAD`.

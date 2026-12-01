@@ -33,12 +33,16 @@ INSTALLED_APPS = [
     "rest_framework",
     "drf_spectacular",
     "core",
+    "tenants",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
+    # Depois do CommonMiddleware (host já validado) e antes da autenticação, que na
+    # issue #5 passa a conferir se o usuário é do tenant do host.
+    "tenants.middleware.TenantMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -118,6 +122,12 @@ SPECTACULAR_SETTINGS = {
 
 # Rotas /api/v1/schema e /api/v1/docs. Desligadas em prod salvo pedido explícito.
 API_DOCS_ENABLED = True
+
+# Multi-tenant pelo host (ADR 0002): `ryu.<base>` resolve o tenant `ryu`; o próprio domínio
+# base, IPs e rótulos reservados são hosts da plataforma (sem tenant).
+TENANT_BASE_DOMAINS = env_list("TENANT_BASE_DOMAINS", "localhost,127.0.0.1")
+# Caminhos que respondem em qualquer host, sem resolver tenant.
+TENANT_EXEMPT_PATHS = ["/api/v1/health"]
 
 LOGGING: dict[str, Any] = {
     "version": 1,
