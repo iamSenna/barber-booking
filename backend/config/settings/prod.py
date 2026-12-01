@@ -1,0 +1,34 @@
+"""Produção e homologação: atrás de um proxy que termina o TLS.
+
+Passa em `manage.py check --deploy`, exceto o aviso de HSTS preload (security.W021),
+que fica desligado até o domínio estar estável (é difícil de desfazer).
+"""
+
+import os
+
+from .base import *  # noqa: F403
+from .base import DATABASES, LOGGING, env_bool, env_int, env_list
+
+DEBUG = False
+# Sem padrão: em prod os hosts precisam ser informados.
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "")
+CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS", "")
+
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", True)
+# O health é chamado pelo proxy e pelo orquestrador sem TLS, direto no container.
+SECURE_REDIRECT_EXEMPT = [r"^api/v1/health$"]
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
+
+# Começa em 1 h; sobe para 1 ano quando o domínio estiver estável.
+SECURE_HSTS_SECONDS = env_int("DJANGO_SECURE_HSTS_SECONDS", 3600)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+SECURE_HSTS_PRELOAD = env_bool("DJANGO_SECURE_HSTS_PRELOAD", False)
+
+DATABASES["default"]["CONN_MAX_AGE"] = env_int("DJANGO_CONN_MAX_AGE", 60)
+DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+
+API_DOCS_ENABLED = env_bool("DJANGO_API_DOCS_ENABLED", False)
+
+LOGGING["root"]["level"] = os.environ.get("DJANGO_LOG_LEVEL", "WARNING")
