@@ -36,7 +36,9 @@ A api sobe em http://localhost:8000:
 
 Cada barbearia é um tenant resolvido pelo host (ADR 0002): `http://ryu.localhost:8000` atende o tenant de slug `ryu`, `http://localhost:8000` é a plataforma (sem tenant) e um subdomínio sem tenant ativo responde 404. Crie o primeiro tenant pelo admin ou pelo shell: `make shell` e `Tenant.objects.create(slug="ryu", name="Barbearia do Ryu")`. Rótulos `www`, `api`, `admin`, `painel`, `hml`, `static` e `media` são reservados.
 
-Na subida ela roda as migrations. O código de `backend/` é montado no container, então o servidor recarrega sozinho quando você salva um arquivo.
+A conta é por barbearia (ADR 0003): o mesmo telefone em `ryu.localhost` e em `ken.localhost` são duas contas, com senhas separadas. Login por telefone (E.164, `+5511999999999`) e senha, com sessão em cookie preso ao host: `GET /api/v1/auth/csrf` (cookie `csrftoken`), `POST /api/v1/auth/login` com `{"phone", "password"}` e o header `X-CSRFToken`, `GET /api/v1/auth/me`, `POST /api/v1/auth/logout`. Contas da plataforma (admin) não têm tenant e só entram em `http://localhost:8000`; crie a primeira com `docker compose exec api python manage.py createsuperuser` (pede só o telefone e a senha). Contas de barbearia nascem pelo admin ou pelo shell: `User.objects.create_user("+5511999999999", "senha", tenant=ryu, role="owner")`.
+
+Na subida ela roda as migrations. O código de `backend/` é montado no container, então o servidor recarrega sozinho quando você salva um arquivo. Se você tinha o banco de dev de antes da issue #5 (User custom), rode `make reset` uma vez.
 
 As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev e podem ser trocados com variáveis de ambiente (exportadas no shell ou num arquivo de ambiente na raiz, que fica fora do git; há um exemplo com os valores de dev na raiz para copiar):
 
@@ -50,6 +52,7 @@ As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev 
 | `DJANGO_DEBUG` | `1` | |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,.localhost,127.0.0.1` | inclui os subdomínios `*.localhost` dos tenants |
 | `TENANT_BASE_DOMAINS` | `localhost,127.0.0.1` | domínios cujo primeiro subdomínio é o slug da barbearia (`ryu.localhost` → `ryu`); o próprio domínio base é a plataforma |
+| `AUTH_LOGIN_RATE` | `10/min` | tentativas de login por IP antes do 429 |
 
 ### Settings
 
