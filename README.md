@@ -12,7 +12,7 @@ O planejamento está nas milestones v0.1 a v0.4 e nas issues deste repositório.
 backend/      API Django (Dockerfile próprio)
 frontend/     app React + Vite + TS (issue #6)
 infra/        infraestrutura das próximas milestones (hml, backup)
-docs/adr/     decisões de arquitetura (issue #7)
+docs/         architecture.md (módulos da v0.1) e adr/ (decisões de arquitetura)
 compose.yaml  ambiente de dev: api, postgres 16 e redis 7
 ```
 
@@ -36,7 +36,7 @@ A api sobe em http://localhost:8000:
 
 Na subida ela roda as migrations. O código de `backend/` é montado no container, então o servidor recarrega sozinho quando você salva um arquivo.
 
-As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev e podem ser trocados com variáveis de ambiente (exportadas no shell ou num arquivo de ambiente na raiz, que fica fora do git):
+As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev e podem ser trocados com variáveis de ambiente (exportadas no shell ou num arquivo de ambiente na raiz, que fica fora do git; há um exemplo com os valores de dev na raiz para copiar):
 
 | Variável | Padrão | Uso |
 | --- | --- | --- |

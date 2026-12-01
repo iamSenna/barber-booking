@@ -1,0 +1,85 @@
+# Arquitetura · v0.1 Fundação
+
+Visão dos módulos que existem (ou nascem) na v0.1 e de como uma requisição atravessa o
+sistema. As decisões que sustentam isto estão em `docs/adr/`: [0001 stack](adr/0001-stack.md),
+[0002 multi-tenant por linha](adr/0002-multi-tenant-por-linha.md) e
+[0003 conta e sessão por subdomínio](adr/0003-conta-e-sessao-por-subdominio.md). O plano das
+versões seguintes fica no documento "Plano v0.1 → v0.4" e nas milestones do repositório.
+
+## Visão geral
+
+```
+navegador em ryu.localhost
+        │
+        ▼
+  frontend/  SPA React + Vite + TS  (issue #6)
+        │  /api/v1, JSON, cookie de sessão + X-CSRFToken
+        ▼
+  backend/  Django + DRF ─────────────────────────────┐
+     config/     settings base/dev/prod, urls, wsgi   │
+     core/       health (#3)                          │
+     tenants/    Tenant, middleware pelo host,         │
+                 TenantModel + manager filtrado (#4)  │
+     accounts/   User por tenant, backend de auth,    │
+                 login/logout/me (#5)                 │
+        │                         │                   │
+        ▼                         ▼                   │
+   postgres 16               redis 7   ◄──────────────┘ (cache; sessão de fila na v0.2)
+```
+
+Dev: `compose.yaml` na raiz sobe `api`, `postgres` e `redis`; o código de `backend/` é
+montado no container. hml e prod entram na v0.2 (`infra/`).
+
+## Módulos da v0.1
+
+| Módulo | Estado | Responsabilidade | Não faz |
+| --- | --- | --- | --- |
+| `config/` | pronto (#3) | `settings/base.py` comum, `dev.py` (compose, testes, CI) e `prod.py` (atrás de proxy TLS, `check --deploy` limpo); `urls.py` monta `/admin/` e `/api/v1/`; `API_DOCS_ENABLED` liga `/api/v1/schema` e `/api/v1/docs` | regra de negócio |
+| `core/` | pronto (#3) | `GET /api/v1/health`: 200 quando banco e Redis respondem, 503 quando algum falha; único endpoint que ignora tenant | virar "utils" genérico |
+| `tenants/` | issue #4 | model `Tenant` (`slug`, `name`, `timezone`, `theme` JSON, `is_active`); `TenantMiddleware` resolve pelo host e grava em `ContextVar`; `current_tenant()`; `TenantModel` com manager `objects` filtrado e `all_tenants` explícito; 404 para host desconhecido; slugs reservados | saber de usuários |
+| `accounts/` | issue #5 | `User` custom (`tenant` nulo = plataforma, `phone` E.164, `login_key` = `USERNAME_FIELD`, `role`), argon2, `TenantPhoneBackend`, middleware que derruba sessão de tenant errado, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/csrf`; admin e `createsuperuser` funcionando | cadastro público, recuperação de senha, verificação de telefone |
+| `frontend/` | issue #6 | shell da SPA com roteamento `/` (cliente) e `/painel`; tokens do `theme` do tenant aplicados como variáveis CSS no boot; cliente TS gerado do OpenAPI; tela de login | qualquer tela de agenda |
+| `infra/` | placeholder | compose de hml, cloudflared, backup no R2 | nada na v0.1 |
+| `docs/adr/` | esta issue (#7) | uma decisão por arquivo, numerada | diário de trabalho |
+
+Módulos previstos a partir da v0.2 (`catalog`, `scheduling`, `billing`, `club`, `messaging`,
+`analytics`) seguem a mesma regra: regras em `services/` e `selectors/`, views finas,
+`TenantModel` em todo model de negócio.
+
+## Caminho de uma requisição autenticada
+
+1. `SecurityMiddleware` → `SessionMiddleware` carregam a sessão do cookie, que o navegador
+   só envia para o host exato (sem `Domain`).
+2. `TenantMiddleware` (#4) lê `request.get_host()`, extrai o primeiro rótulo, busca
+   `Tenant` ativo e o guarda no `ContextVar`. Host da plataforma deixa o tenant vazio; host
+   desconhecido responde 404 antes de qualquer view.
+3. `AuthenticationMiddleware` resolve `request.user`; o middleware de `accounts` (#5) confere
+   `user.tenant_id == tenant.id` e, se não bater, encerra a sessão.
+4. `CsrfViewMiddleware` exige `X-CSRFToken` em métodos que escrevem.
+5. A view DRF (permissão padrão `IsAuthenticated`) chama um service/selector; o manager
+   filtra pelo tenant corrente, então uma query sem `tenant=` já vem isolada.
+6. Resposta JSON. O OpenAPI descreve o contrato e gera o cliente TS do front.
+
+## Ambientes e configuração
+
+| Variável | Dev (compose) | hml/prod |
+| --- | --- | --- |
+| `DJANGO_SETTINGS_MODULE` | `config.settings.dev` | `config.settings.prod` |
+| `DJANGO_SECRET_KEY` | valor fixo de dev | segredo real, fora do git |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,.localhost,127.0.0.1` | `.<dominio>` |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | não usado | `https://*.<dominio>` |
+| `POSTGRES_*`, `REDIS_URL` | serviços do compose | serviços do compose de hml/prod |
+| `DJANGO_API_DOCS_ENABLED` | sempre ligado | `0` por padrão |
+
+Um `.env.example` na raiz lista as variáveis com os valores de dev; `.env` fica fora do git.
+
+## Qualidade e entrega
+
+- CI em todo PR (`.github/workflows/ci.yml`): ruff, mypy, pytest com Postgres 16 e Redis 7;
+  lint, typecheck e build do front; gitleaks no histórico; autoria de cada commit em
+  `.github/allowed-authors.txt`.
+- Testes de isolamento de tenant e de sessão por subdomínio são critério de pronto das
+  issues #4 e #5, não opcionais.
+- Tag `v0.1.0` fecha a milestone quando: `docker compose up` sobe tudo, login em
+  `ryu.localhost` funciona como cliente e como barbeiro e a sessão é recusada em
+  `outra.localhost`.
