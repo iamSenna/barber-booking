@@ -2,8 +2,9 @@
 
 Visão dos módulos que existem (ou nascem) na v0.1 e de como uma requisição atravessa o
 sistema. As decisões que sustentam isto estão em `docs/adr/`: [0001 stack](adr/0001-stack.md),
-[0002 multi-tenant por linha](adr/0002-multi-tenant-por-linha.md) e
-[0003 conta e sessão por subdomínio](adr/0003-conta-e-sessao-por-subdominio.md). O plano das
+[0002 multi-tenant por linha](adr/0002-multi-tenant-por-linha.md),
+[0003 conta e sessão por subdomínio](adr/0003-conta-e-sessao-por-subdominio.md) e
+[0004 operação e escala](adr/0004-operacao-e-escala.md). O plano das
 versões seguintes fica no documento "Plano v0.1 → v0.4" e nas milestones do repositório.
 
 ## Visão geral
@@ -24,11 +25,12 @@ navegador em ryu.localhost
                  login/logout/me (#5)                 │
         │                         │                   │
         ▼                         ▼                   │
-   postgres 16               redis 7   ◄──────────────┘ (cache; sessão de fila na v0.2)
+   postgres 16               redis 7   ◄──────────────┘ (cache, locks, rate limit)
 ```
 
 Dev: `compose.yaml` na raiz sobe `api`, `postgres` e `redis`; o código de `backend/` é
-montado no container. hml e prod entram na v0.2 (`infra/`).
+montado no container. hml e prod entram na v0.2 (`infra/`, ADR 0004): PgBouncer entre a
+aplicação e o Postgres, RabbitMQ como broker do Celery, tudo em containers na VM atual.
 
 ## Módulos da v0.1
 
@@ -39,7 +41,7 @@ montado no container. hml e prod entram na v0.2 (`infra/`).
 | `tenants/` | issue #4 | model `Tenant` (`slug`, `name`, `timezone`, `theme` JSON, `is_active`); `TenantMiddleware` resolve pelo host e grava em `ContextVar`; `current_tenant()`; `TenantModel` com manager `objects` filtrado e `all_tenants` explícito; 404 para host desconhecido; slugs reservados | saber de usuários |
 | `accounts/` | issue #5 | `User` custom (`tenant` nulo = plataforma, `phone` E.164, `login_key` = `USERNAME_FIELD`, `role`), argon2, `TenantPhoneBackend`, middleware que derruba sessão de tenant errado, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/csrf`; admin e `createsuperuser` funcionando | cadastro público, recuperação de senha, verificação de telefone |
 | `frontend/` | issue #6 | shell da SPA com roteamento `/` (cliente) e `/painel`; tokens do `theme` do tenant aplicados como variáveis CSS no boot; cliente TS gerado do OpenAPI; tela de login | qualquer tela de agenda |
-| `infra/` | placeholder | compose de hml, cloudflared, backup no R2 | nada na v0.1 |
+| `infra/` | placeholder | compose de hml/prod (proxy, api, worker, beat, PgBouncer, RabbitMQ, Postgres, Redis, cloudflared), backup no R2 | nada na v0.1 |
 | `docs/adr/` | esta issue (#7) | uma decisão por arquivo, numerada | diário de trabalho |
 
 Módulos previstos a partir da v0.2 (`catalog`, `scheduling`, `billing`, `club`, `messaging`,
@@ -68,7 +70,9 @@ Módulos previstos a partir da v0.2 (`catalog`, `scheduling`, `billing`, `club`,
 | `DJANGO_SECRET_KEY` | valor fixo de dev | segredo real, fora do git |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,.localhost,127.0.0.1` | `.<dominio>` |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | não usado | `https://*.<dominio>` |
-| `POSTGRES_*`, `REDIS_URL` | serviços do compose | serviços do compose de hml/prod |
+| `POSTGRES_*` | `postgres` do compose | `POSTGRES_HOST=pgbouncer` (transaction pooling, `CONN_MAX_AGE=0`) |
+| `REDIS_URL` | `redis` do compose | `redis` do compose de hml/prod (cache, locks, rate limit) |
+| `CELERY_BROKER_URL` | não usado na v0.1 | `amqp://…@rabbitmq:5672/<vhost>` a partir da v0.2 |
 | `DJANGO_API_DOCS_ENABLED` | sempre ligado | `0` por padrão |
 
 Um `.env.example` na raiz lista as variáveis com os valores de dev; `.env` fica fora do git.

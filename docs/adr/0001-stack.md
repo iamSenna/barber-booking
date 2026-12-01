@@ -25,16 +25,17 @@ Roda numa VM própria atrás da Cloudflare, mantido por uma pessoa. Precisa de:
   padrão (`IsAuthenticated` + sessão); cada rota pública libera o acesso explicitamente.
 - **Banco:** PostgreSQL 16, um banco para todos os tenants (ver ADR 0002). Usamos recursos do
   Postgres sem medo de lock-in: `tstzrange` + `EXCLUDE USING gist` para conflito de horário.
-- **Cache, sessão de fila e locks:** Redis 7.
-- **Worker:** Celery com broker Redis, a partir da v0.2 (primeiro job: liberar reserva
-  `pending_payment` vencida). Até lá não entra no compose.
+- **Cache, locks e rate limit:** Redis 7.
+- **Worker:** Celery com broker RabbitMQ (ADR 0004), a partir da v0.2 (primeiro job: liberar
+  reserva `pending_payment` vencida). Até lá não entra no compose.
 - **Front-end:** SPA React + Vite + TypeScript, duas superfícies no mesmo app (cliente em `/`,
   painel em `/painel`). Cliente HTTP gerado do OpenAPI. Tokens de tema por tenant viram
   variáveis CSS; componentes nunca usam cor fixa.
 - **Qualidade:** ruff, mypy estrito com django-stubs, pytest com Postgres real no CI;
   lint, typecheck e build do front; gitleaks; checagem de autoria dos commits.
-- **Infra:** Docker Compose em dev; hml e prod na mesma VM com projetos compose separados,
-  publicados por Cloudflare Tunnel (sem porta aberta). Detalhes na v0.2.
+- **Infra:** Docker Compose em dev; hml e prod na VM atual com projetos compose separados,
+  PgBouncer na frente do Postgres, publicados por Cloudflare Tunnel (sem porta aberta).
+  Detalhes e critérios de saída na ADR 0004.
 
 ## Alternativas consideradas
 
