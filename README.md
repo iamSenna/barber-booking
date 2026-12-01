@@ -5,3 +5,39 @@ Agendamento online para barbearias: link de agendamento por barbearia, painel do
 Stack: Django + DRF (back) e React + Vite + TypeScript (front).
 
 O planejamento está nas milestones v0.1 a v0.4 e nas issues deste repositório.
+
+## Estrutura
+
+```
+backend/      API Django (Dockerfile próprio)
+frontend/     app React + Vite + TS (issue #6)
+infra/        infraestrutura das próximas milestones (hml, backup)
+docs/adr/     decisões de arquitetura (issue #7)
+compose.yaml  ambiente de dev: api, postgres 16 e redis 7
+```
+
+## Rodando em dev
+
+Precisa de Docker com Compose v2 (Podman com `docker compose` também funciona).
+
+```sh
+make up      # docker compose up -d --build
+make ps      # status dos serviços
+make logs    # acompanha os logs
+make down    # para tudo (mantém os dados)
+make reset   # para tudo e apaga os volumes
+```
+
+A api sobe em http://localhost:8000 (o admin fica em `/admin/`). Na subida ela roda as migrations. O código de `backend/` é montado no container, então o servidor recarrega sozinho quando você salva um arquivo.
+
+As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev e podem ser trocados com variáveis de ambiente (exportadas no shell ou num arquivo de ambiente na raiz, que fica fora do git):
+
+| Variável | Padrão | Uso |
+| --- | --- | --- |
+| `API_PORT` | `8000` | porta da api no host |
+| `POSTGRES_HOST_PORT` | `5432` | porta do postgres no host |
+| `REDIS_HOST_PORT` | `6379` | porta do redis no host |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `barber` | banco de dev |
+| `DJANGO_SECRET_KEY` | valor fixo de dev | nunca use fora de dev |
+| `DJANGO_DEBUG` | `1` | |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,.localhost,127.0.0.1` | inclui os subdomínios `*.localhost` dos tenants |
