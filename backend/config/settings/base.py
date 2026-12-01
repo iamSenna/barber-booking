@@ -143,6 +143,9 @@ REST_FRAMEWORK = {
         "rest_framework.renderers.JSONRenderer",
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Só as views que declaram throttle_classes usam isto (login). Turnstile e limites do
+    # cadastro entram na v0.2 (#17).
+    "DEFAULT_THROTTLE_RATES": {"auth.login": os.environ.get("AUTH_LOGIN_RATE", "10/min")},
 }
 
 SPECTACULAR_SETTINGS = {

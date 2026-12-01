@@ -52,6 +52,7 @@ As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev 
 | `DJANGO_DEBUG` | `1` | |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,.localhost,127.0.0.1` | inclui os subdomínios `*.localhost` dos tenants |
 | `TENANT_BASE_DOMAINS` | `localhost,127.0.0.1` | domínios cujo primeiro subdomínio é o slug da barbearia (`ryu.localhost` → `ryu`); o próprio domínio base é a plataforma |
+| `AUTH_LOGIN_RATE` | `10/min` | tentativas de login por IP antes do 429 |
 
 ### Settings
 

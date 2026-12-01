@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from django.conf import settings
 from django.contrib.auth import logout
 from django.http import HttpRequest, HttpResponse
 
@@ -20,6 +21,10 @@ class TenantSessionMiddleware:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
+        exempt: list[str] = settings.TENANT_EXEMPT_PATHS
+        if request.path in exempt:
+            # Sem tenant resolvido (health): não há o que comparar, e não se mexe na sessão.
+            return self.get_response(request)
         user = getattr(request, "user", None)
         if user is not None and user.is_authenticated:
             tenant = current_tenant()

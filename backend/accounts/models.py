@@ -14,15 +14,17 @@ from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.core.validators import RegexValidator
 from django.db import models
-from django.db.models import Q
+from django.db.models import CharField, F, Q, Value
+from django.db.models.functions import Cast, Coalesce, Concat
 
 from tenants.models import Tenant
 
 PLATFORM_KEY_PREFIX = "platform"
 
-# E.164: `+` seguido de 8 a 15 dígitos, sem zero à esquerda (`+5511999999999`).
+# E.164: `+` seguido de 8 a 15 dígitos ASCII, sem zero à esquerda (`+5511999999999`).
+PHONE_REGEX = r"^\+[1-9][0-9]{7,14}$"
 validate_e164 = RegexValidator(
-    r"^\+[1-9]\d{7,14}$",
+    PHONE_REGEX,
     "Use o telefone no formato internacional, só dígitos: +5511999999999.",
     code="invalid_phone",
 )
@@ -119,6 +121,24 @@ class User(AbstractBaseUser, PermissionsMixin):
                 condition=Q(tenant__isnull=True) | Q(is_staff=False, is_superuser=False),
                 name="accounts_user_staff_only_platform",
             ),
+            # O banco repete o que o save() garante, para bulk_create()/update() e SQL direto:
+            # telefone E.164, papel conhecido e login_key sempre igual a tenant + telefone.
+            models.CheckConstraint(
+                condition=Q(phone__regex=PHONE_REGEX), name="accounts_user_phone_e164"
+            ),
+            models.CheckConstraint(
+                condition=Q(role__in=Role.values), name="accounts_user_role_known"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    login_key=Concat(
+                        Coalesce(Cast("tenant_id", CharField()), Value(PLATFORM_KEY_PREFIX)),
+                        Value(":"),
+                        F("phone"),
+                    )
+                ),
+                name="accounts_user_login_key_matches",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -136,8 +156,30 @@ class User(AbstractBaseUser, PermissionsMixin):
     def save(self, *args: Any, **kwargs: Any) -> None:
         # Vale para admin, shell, createsuperuser e services: a chave e as validações
         # (telefone E.164, telefone único na barbearia) nunca ficam para trás.
+        self.phone = self.phone.strip()
+        self.login_key = make_login_key(self.tenant_id, self.phone)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and {"phone", "tenant", "tenant_id"} & set(update_fields):
+            kwargs["update_fields"] = {*update_fields, "login_key"}
         self.full_clean()
         super().save(*args, **kwargs)
+
+    # Permissões do Django (grupos, permissões diretas, admin) são só da plataforma; uma conta
+    # de barbearia nunca resolve permissão nenhuma por aqui, mesmo que alguém lhe dê um grupo.
+    def get_user_permissions(self, obj: Any = None) -> set[str]:
+        return super().get_user_permissions(obj) if self.is_platform else set()
+
+    def get_group_permissions(self, obj: Any = None) -> set[str]:
+        return super().get_group_permissions(obj) if self.is_platform else set()
+
+    def get_all_permissions(self, obj: Any = None) -> set[str]:
+        return super().get_all_permissions(obj) if self.is_platform else set()
+
+    def has_perm(self, perm: str, obj: Any = None) -> bool:
+        return self.is_platform and super().has_perm(perm, obj)
+
+    def has_module_perms(self, app_label: str) -> bool:
+        return self.is_platform and super().has_module_perms(app_label)
 
     def natural_key(self) -> tuple[str]:
         return (self.login_key,)

@@ -10,6 +10,7 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from .models import User
@@ -29,15 +30,22 @@ class CsrfView(APIView):
         return Response({"detail": "ok"})
 
 
+class LoginThrottle(AnonRateThrottle):
+    """Limite por IP nas tentativas de login (cada tentativa custa um hash argon2)."""
+
+    scope = "auth.login"
+
+
 class LoginView(APIView):
     """Login por telefone e senha dentro da barbearia do host."""
 
     permission_classes = [AllowAny]
+    throttle_classes = [LoginThrottle]
 
     @extend_schema(
         summary="Login",
         request=LoginSerializer,
-        responses={200: UserSerializer, 400: DetailSerializer},
+        responses={200: UserSerializer, 400: DetailSerializer, 429: DetailSerializer},
         auth=[],
     )
     # O DRF só exige CSRF quando já há sessão; aqui exigimos sempre (login CSRF).
