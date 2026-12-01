@@ -1,6 +1,6 @@
 # ADR 0004 · Operação e escala: VM atual em containers, PgBouncer e RabbitMQ
 
-- Status: proposto (vira "aceito" quando o PR da issue #7 entrar na `main`)
+- Status: aceito (PR #21, 2026-12-01)
 - Data: 2026-12-01
 - Decide: iamSenna
 

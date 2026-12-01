@@ -1,6 +1,6 @@
 # ADR 0002 · Multi-tenant por linha, com o tenant resolvido pelo host
 
-- Status: proposto
+- Status: aceito (PR #21, 2026-12-01)
 - Data: 2026-12-01
 - Decide: iamSenna
 - Relacionadas: ADR 0001 (stack), ADR 0003 (conta e sessão por subdomínio)

@@ -1,6 +1,6 @@
 # ADR 0001 · Stack: Django + DRF no back, React + Vite + TypeScript no front
 
-- Status: proposto (vira "aceito" quando o PR da issue #7 entrar na `main`)
+- Status: aceito (PR #21, 2026-12-01)
 - Data: 2026-12-01
 - Decide: iamSenna
 

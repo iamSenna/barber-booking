@@ -1,6 +1,6 @@
 # ADR 0003 · Conta por barbearia e sessão presa ao subdomínio
 
-- Status: proposto
+- Status: aceito (PR #21, 2026-12-01)
 - Data: 2026-12-01
 - Decide: iamSenna
 - Relacionadas: ADR 0002 (tenant pelo host)
