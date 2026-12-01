@@ -73,8 +73,12 @@ def host_label(host: str) -> str | None:
     return label if kind is HostKind.TENANT else None
 
 
+TENANT_NOT_FOUND = {"detail": "Barbearia não encontrada.", "code": "tenant_not_found"}
+
+
 def _not_found() -> HttpResponse:
-    return JsonResponse({"detail": "Barbearia não encontrada."}, status=404)
+    # `code` distingue este 404 do 404 de host da plataforma em `GET /api/v1/tenant`.
+    return JsonResponse(TENANT_NOT_FOUND, status=404)
 
 
 class TenantMiddleware:

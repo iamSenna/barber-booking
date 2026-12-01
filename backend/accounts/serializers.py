@@ -1,6 +1,10 @@
 from rest_framework import serializers
 
+from core.serializers import DetailSerializer
+
 from .models import User
+
+__all__ = ["DetailSerializer", "LoginSerializer", "UserSerializer"]
 
 
 class LoginSerializer(serializers.Serializer[None]):
@@ -13,7 +17,3 @@ class UserSerializer(serializers.ModelSerializer[User]):
         model = User
         fields = ["id", "phone", "name", "role"]
         read_only_fields = fields
-
-
-class DetailSerializer(serializers.Serializer[None]):
-    detail = serializers.CharField()

@@ -170,7 +170,7 @@ def test_host_da_plataforma_segue_sem_tenant(ryu: Tenant, client: Client) -> Non
 def test_host_desconhecido_responde_404(client: Client) -> None:
     response = client.get(ADMIN_LOGIN, HTTP_HOST="ninguem.localhost")
     assert response.status_code == 404
-    assert response.json() == {"detail": "Barbearia não encontrada."}
+    assert response.json() == {"detail": "Barbearia não encontrada.", "code": "tenant_not_found"}
 
 
 @pytest.mark.django_db
@@ -180,7 +180,7 @@ def test_host_fora_dos_dominios_base_responde_404(
     settings.ALLOWED_HOSTS = [*settings.ALLOWED_HOSTS, ".barbeariadoryu.com.br"]
     response = client.get(ADMIN_LOGIN, HTTP_HOST="ryu.barbeariadoryu.com.br")
     assert response.status_code == 404
-    assert response.json() == {"detail": "Barbearia não encontrada."}
+    assert response.json() == {"detail": "Barbearia não encontrada.", "code": "tenant_not_found"}
 
 
 @pytest.mark.django_db

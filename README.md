@@ -10,10 +10,10 @@ O planejamento está nas milestones v0.1 a v0.4 e nas issues deste repositório.
 
 ```
 backend/      API Django (Dockerfile próprio)
-frontend/     app React + Vite + TS (issue #6)
+frontend/     SPA React + Vite + TS (cliente em /, painel em /painel)
 infra/        infraestrutura das próximas milestones (hml, backup)
 docs/         architecture.md (módulos da v0.1) e adr/ (decisões de arquitetura)
-compose.yaml  ambiente de dev: api, postgres 16 e redis 7
+compose.yaml  ambiente de dev: api, web (Vite), postgres 16 e redis 7
 ```
 
 ## Rodando em dev
@@ -40,11 +40,17 @@ A conta é por barbearia (ADR 0003): o mesmo telefone em `ryu.localhost` e em `k
 
 Na subida ela roda as migrations. O código de `backend/` é montado no container, então o servidor recarrega sozinho quando você salva um arquivo. Se você tinha o banco de dev de antes da issue #5 (User custom), rode `make reset` uma vez.
 
+A SPA sobe em http://ryu.localhost:5173 (serviço `web`, Vite com hot reload; o `npm ci` roda na primeira subida). O Vite repassa `/api` para a api mantendo o host, então o tenant, o CSRF e o cookie de sessão funcionam como na api direta. Em `http://localhost:5173` (plataforma) a SPA só avisa que ali não há barbearia. Rotas: `/` (cliente: login e, logado, a saudação) e `/painel` (barbeiro: pede login e recusa conta de cliente). Também dá para rodar fora do container, com Node 24: `cd frontend && npm ci && npm run dev` (a api continua no compose, em `127.0.0.1:8000`).
+
+- Tema por barbearia: `GET /api/v1/tenant` devolve `slug`, `name`, `timezone` e `theme`; a SPA aplica o `theme` como variáveis CSS no `<html>` antes de desenhar qualquer tela. Chaves aninhadas viram nomes com hífen: `{"color": {"primary": "#c8102e"}, "radius": "8px"}` → `--color-primary` e `--radius`. Os tokens com valor padrão estão em `frontend/src/theme/tokens.css` (`--color-bg`, `--color-surface`, `--color-text`, `--color-primary`, `--color-on-primary`, `--font-family`, `--radius`…); chave desconhecida é ignorada; chave fora de `[a-z0-9]` com hífen simples entre partes, valor com `url(`, `;`, `{`, barra invertida ou mais de 200 caracteres, e aninhamento acima de 4 níveis são descartados. Em `http://ryu.localhost:5173`, um 404 com `code: tenant_not_found` (barbearia inexistente ou inativa) mostra "Barbearia não encontrada"; só o 404 com `code: platform_host` mostra a página da plataforma.
+- Cliente da API: `frontend/src/api/schema.d.ts` é gerado do OpenAPI commitado em `frontend/openapi.json` (`openapi-typescript`) e usado com `openapi-fetch`, que já manda o `X-CSRFToken`. Mudou a API? `make openapi` regenera os dois; um teste do backend falha se o `openapi.json` ficar para trás.
+
 As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev e podem ser trocados com variáveis de ambiente (exportadas no shell ou num arquivo de ambiente na raiz, que fica fora do git; há um exemplo com os valores de dev na raiz para copiar):
 
 | Variável | Padrão | Uso |
 | --- | --- | --- |
 | `API_PORT` | `8000` | porta da api no host |
+| `WEB_PORT` | `5173` | porta da SPA (Vite) no host |
 | `POSTGRES_HOST_PORT` | `5432` | porta do postgres no host |
 | `REDIS_HOST_PORT` | `6379` | porta do redis no host |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `barber` | banco de dev |
@@ -64,8 +70,8 @@ Em prod, além das variáveis acima: `TENANT_BASE_DOMAINS` recebe o domínio rea
 
 Todo PR para a `main` roda o workflow `.github/workflows/ci.yml`:
 
-- `backend`: ruff (lint e formatação), mypy e pytest com Postgres 16 e Redis 7; o pytest inclui a geração do OpenAPI sem warnings e o `check --deploy` das settings de prod
-- `frontend`: lint, typecheck e build (`npm run lint`, `npm run typecheck`, `npm run build`); até o app existir (issue #6) o job passa sem rodar nada
+- `backend`: ruff (lint e formatação), mypy e pytest com Postgres 16 e Redis 7; o pytest inclui a geração do OpenAPI sem warnings, a comparação com `frontend/openapi.json` e o `check --deploy` das settings de prod
+- `frontend`: `npm ci`, lint (eslint), typecheck (`tsc -b`) e build (Vite) com Node 24
 - `gitleaks`: procura segredos no histórico inteiro
 - `autoria`: autor e committer de cada commit do PR precisam estar em `.github/allowed-authors.txt`
 

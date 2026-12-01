@@ -45,7 +45,12 @@ class LoginView(APIView):
     @extend_schema(
         summary="Login",
         request=LoginSerializer,
-        responses={200: UserSerializer, 400: DetailSerializer, 429: DetailSerializer},
+        responses={
+            200: UserSerializer,
+            400: DetailSerializer,
+            403: DetailSerializer,  # sem o cookie/header CSRF
+            429: DetailSerializer,
+        },
         auth=[],
     )
     # O DRF só exige CSRF quando já há sessão; aqui exigimos sempre (login CSRF).
@@ -67,7 +72,7 @@ class LoginView(APIView):
 class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(summary="Logout", request=None, responses={204: None})
+    @extend_schema(summary="Logout", request=None, responses={204: None, 403: DetailSerializer})
     def post(self, request: Request) -> Response:
         logout(request)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -76,7 +81,11 @@ class LogoutView(APIView):
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(summary="Conta da sessão atual", responses={200: UserSerializer})
+    # 403 é a resposta normal sem sessão (ou com sessão de outro host, já encerrada).
+    @extend_schema(
+        summary="Conta da sessão atual",
+        responses={200: UserSerializer, 403: DetailSerializer},
+    )
     def get(self, request: Request) -> Response:
         user = cast(User, request.user)  # IsAuthenticated já garantiu
         return Response(UserSerializer(user).data)

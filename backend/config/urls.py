@@ -5,6 +5,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 api_v1: list[URLPattern | URLResolver] = [
     path("", include("core.urls")),
+    path("", include("tenants.urls")),
     path("", include("accounts.urls")),
 ]
 

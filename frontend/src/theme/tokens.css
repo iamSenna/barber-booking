@@ -1,0 +1,46 @@
+/* Valores padrão dos tokens. O `theme` do tenant sobrescreve qualquer um deles no boot
+   (applyTheme.ts). Nenhum componente usa cor, fonte ou raio fixos. */
+:root {
+  --color-bg: #121212;
+  --color-surface: #1c1c1e;
+  --color-border: #2c2c2e;
+  --color-text: #f5f5f5;
+  --color-muted: #9a9a9a;
+  --color-primary: #c8a24a;
+  --color-on-primary: #121212;
+  --color-danger: #e5484d;
+  --font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-size: 16px;
+  --radius: 12px;
+  --space: 16px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: var(--font-family);
+  font-size: var(--font-size);
+  color-scheme: dark light;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--color-bg);
+  color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--color-primary);
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
