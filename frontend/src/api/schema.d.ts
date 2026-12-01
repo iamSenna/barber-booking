@@ -109,8 +109,9 @@ export interface paths {
          * Barbearia do host
          * @description Pública: o cliente ainda não tem conta quando abre o link da barbearia.
          *
-         *     Host de tenant → 200 com slug, nome, fuso e `theme`. Host da plataforma → 404, para a
-         *     SPA saber que ali não há barbearia. Host desconhecido nem chega aqui (middleware).
+         *     Host de tenant → 200 com slug, nome, fuso e `theme`. Host da plataforma → 404 com
+         *     `code: platform_host`, para a SPA saber que ali não há barbearia. Host desconhecido ou
+         *     tenant inativo nem chega aqui: o middleware responde 404 com `code: tenant_not_found`.
          */
         get: operations["tenant_retrieve"];
         put?: never;
@@ -125,9 +126,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description Corpo padrão das respostas só com mensagem (`{"detail": "..."}`). */
+        /**
+         * @description Corpo padrão das respostas só com mensagem (`{"detail": "..."}`).
+         *
+         *     `code` entra quando a SPA precisa distinguir casos com o mesmo status (por exemplo, o
+         *     404 de host da plataforma do 404 de barbearia inexistente).
+         */
         Detail: {
             detail: string;
+            code?: string;
         };
         Health: {
             status: components["schemas"]["HealthStateEnum"];
@@ -229,6 +236,14 @@ export interface operations {
                     "application/json": components["schemas"]["Detail"];
                 };
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detail"];
+                };
+            };
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -255,6 +270,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detail"];
+                };
+            };
         };
     };
     auth_me_retrieve: {
@@ -272,6 +295,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["User"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detail"];
                 };
             };
         };

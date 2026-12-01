@@ -12,14 +12,18 @@ from core.serializers import DetailSerializer
 from .context import current_tenant
 from .serializers import TenantSerializer
 
-PLATFORM_HOST = "Este endereço é da plataforma, não de uma barbearia."
+PLATFORM_HOST = {
+    "detail": "Este endereço é da plataforma, não de uma barbearia.",
+    "code": "platform_host",
+}
 
 
 class TenantView(APIView):
     """Pública: o cliente ainda não tem conta quando abre o link da barbearia.
 
-    Host de tenant → 200 com slug, nome, fuso e `theme`. Host da plataforma → 404, para a
-    SPA saber que ali não há barbearia. Host desconhecido nem chega aqui (middleware).
+    Host de tenant → 200 com slug, nome, fuso e `theme`. Host da plataforma → 404 com
+    `code: platform_host`, para a SPA saber que ali não há barbearia. Host desconhecido ou
+    tenant inativo nem chega aqui: o middleware responde 404 com `code: tenant_not_found`.
     """
 
     permission_classes = [AllowAny]
@@ -32,5 +36,5 @@ class TenantView(APIView):
     def get(self, request: Request) -> Response:
         tenant = current_tenant()
         if tenant is None:
-            return Response({"detail": PLATFORM_HOST}, status=status.HTTP_404_NOT_FOUND)
+            return Response(PLATFORM_HOST, status=status.HTTP_404_NOT_FOUND)
         return Response(TenantSerializer(tenant).data)

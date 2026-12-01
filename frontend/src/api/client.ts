@@ -27,10 +27,31 @@ const csrf: Middleware = {
   },
 };
 
+// Uma requisição que trava não pode deixar a SPA em branco: depois do limite ela rejeita
+// (`TimeoutError`) e quem chamou mostra um estado com "tentar de novo".
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+function fetchWithTimeout(input: Request): Promise<Response> {
+  return fetch(input, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+}
+
 // Mesma origem da SPA: em dev o Vite repassa `/api` ao Django; em hml/prod é o proxy.
 // O cookie de sessão não tem `Domain`, então ele só vale no host da barbearia.
-export const api = createClient<paths>({ baseUrl: "", credentials: "same-origin" });
+export const api = createClient<paths>({
+  baseUrl: "",
+  credentials: "same-origin",
+  fetch: fetchWithTimeout,
+});
 api.use(csrf);
+
+/** Corpo `{detail, code?}` de uma resposta de erro, quando a API mandou um. */
+export function errorCode(error: unknown): string | undefined {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
+}
 
 export async function ensureCsrfCookie(): Promise<void> {
   if (readCookie("csrftoken")) return;

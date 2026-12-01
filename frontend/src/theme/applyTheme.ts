@@ -3,8 +3,11 @@
 // Componentes só usam variáveis (ver tokens.css, que também traz os valores padrão), então
 // um tema vazio ou com chaves desconhecidas não quebra nada: cai no padrão.
 
-const KEY = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-// Nada que escape do valor de uma propriedade ou puxe recurso externo pelo tema.
+// Chave: minúsculas, dígitos e hífen simples entre partes (`on-primary`, `2xl`); hífen nas
+// pontas ou dobrado é recusado porque mudaria o nome da variável (`--a--b`).
+const KEY = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+// Nada que escape do valor de uma propriedade ou puxe recurso externo pelo tema. A barra
+// invertida fica de fora para um escape CSS (`u\72l(`) não virar `url(` no navegador.
 const UNSAFE_VALUE = /[;{}<>\\]|url\(|expression\(|@import|javascript:/i;
 const MAX_DEPTH = 4;
 const MAX_LENGTH = 200;

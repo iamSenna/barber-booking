@@ -37,12 +37,16 @@ def test_host_da_plataforma_e_404(client: Client, ryu: Tenant, host: str) -> Non
     resposta = client.get(TENANT, HTTP_HOST=host)
 
     assert resposta.status_code == 404
+    assert resposta.json()["code"] == "platform_host"
     assert "plataforma" in resposta.json()["detail"]
 
 
-def test_tenant_inativo_ou_inexistente_e_404(client: Client, ryu: Tenant) -> None:
+def test_tenant_inativo_ou_inexistente_e_404_com_outro_code(client: Client, ryu: Tenant) -> None:
+    # A SPA mostra "barbearia não encontrada", não a página da plataforma.
     ryu.is_active = False
     ryu.save()
 
-    assert client.get(TENANT, HTTP_HOST="ryu.localhost").status_code == 404
-    assert client.get(TENANT, HTTP_HOST="guile.localhost").status_code == 404
+    for host in ("ryu.localhost", "guile.localhost"):
+        resposta = client.get(TENANT, HTTP_HOST=host)
+        assert resposta.status_code == 404
+        assert resposta.json()["code"] == "tenant_not_found"
