@@ -228,12 +228,7 @@ export interface components {
             phone: string;
             password: string;
         };
-        /**
-         * @description Converte o `ValidationError` do `full_clean()` do model em 400 com os campos.
-         *
-         *     As regras que só o model conhece (nome único na barbearia, conta de outro papel) viram
-         *     resposta normal da API, em vez de 500.
-         */
+        /** @description Quem atende na barbearia do host. */
         PatchedProfessional: {
             readonly id?: number;
             /** @description Conta de login (papel profissional ou dono). Vazio: profissional sem login. */
@@ -243,12 +238,7 @@ export interface components {
             /** Ativo */
             is_active?: boolean;
         };
-        /**
-         * @description Converte o `ValidationError` do `full_clean()` do model em 400 com os campos.
-         *
-         *     As regras que só o model conhece (nome único na barbearia, conta de outro papel) viram
-         *     resposta normal da API, em vez de 500.
-         */
+        /** @description Um serviço do catálogo, com a restrição de quem o atende. */
         PatchedService: {
             readonly id?: number;
             /** Nome */
@@ -264,13 +254,10 @@ export interface components {
             is_active?: boolean;
             /** @description Restringe quem atende este serviço. Vazio: qualquer profissional ativo. */
             professional_ids?: number[];
+            /** @description Há restrição de profissionais. Na leitura pública `professional_ids` traz só os ativos: restrito com a lista vazia significa que ninguém atende no momento. */
+            readonly is_restricted?: boolean;
         };
-        /**
-         * @description Converte o `ValidationError` do `full_clean()` do model em 400 com os campos.
-         *
-         *     As regras que só o model conhece (nome único na barbearia, conta de outro papel) viram
-         *     resposta normal da API, em vez de 500.
-         */
+        /** @description Quem atende na barbearia do host. */
         Professional: {
             readonly id: number;
             /** @description Conta de login (papel profissional ou dono). Vazio: profissional sem login. */
@@ -287,12 +274,7 @@ export interface components {
          * @enum {string}
          */
         RoleEnum: "client" | "professional" | "owner";
-        /**
-         * @description Converte o `ValidationError` do `full_clean()` do model em 400 com os campos.
-         *
-         *     As regras que só o model conhece (nome único na barbearia, conta de outro papel) viram
-         *     resposta normal da API, em vez de 500.
-         */
+        /** @description Um serviço do catálogo, com a restrição de quem o atende. */
         Service: {
             readonly id: number;
             /** Nome */
@@ -308,6 +290,8 @@ export interface components {
             is_active?: boolean;
             /** @description Restringe quem atende este serviço. Vazio: qualquer profissional ativo. */
             professional_ids?: number[];
+            /** @description Há restrição de profissionais. Na leitura pública `professional_ids` traz só os ativos: restrito com a lista vazia significa que ninguém atende no momento. */
+            readonly is_restricted: boolean;
         };
         /** @description O que a SPA precisa no boot: quem é a barbearia do host e os tokens do tema. */
         Tenant: {

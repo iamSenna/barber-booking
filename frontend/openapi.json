@@ -723,7 +723,7 @@
             },
             "PatchedProfessional": {
                 "type": "object",
-                "description": "Converte o `ValidationError` do `full_clean()` do model em 400 com os campos.\n\nAs regras que só o model conhece (nome único na barbearia, conta de outro papel) viram\nresposta normal da API, em vez de 500.",
+                "description": "Quem atende na barbearia do host.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -747,7 +747,7 @@
             },
             "PatchedService": {
                 "type": "object",
-                "description": "Converte o `ValidationError` do `full_clean()` do model em 400 com os campos.\n\nAs regras que só o model conhece (nome único na barbearia, conta de outro papel) viram\nresposta normal da API, em vez de 500.",
+                "description": "Um serviço do catálogo, com a restrição de quem o atende.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -780,12 +780,17 @@
                             "type": "integer"
                         },
                         "description": "Restringe quem atende este serviço. Vazio: qualquer profissional ativo."
+                    },
+                    "is_restricted": {
+                        "type": "boolean",
+                        "readOnly": true,
+                        "description": "Há restrição de profissionais. Na leitura pública `professional_ids` traz só os ativos: restrito com a lista vazia significa que ninguém atende no momento."
                     }
                 }
             },
             "Professional": {
                 "type": "object",
-                "description": "Converte o `ValidationError` do `full_clean()` do model em 400 com os campos.\n\nAs regras que só o model conhece (nome único na barbearia, conta de outro papel) viram\nresposta normal da API, em vez de 500.",
+                "description": "Quem atende na barbearia do host.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -822,7 +827,7 @@
             },
             "Service": {
                 "type": "object",
-                "description": "Converte o `ValidationError` do `full_clean()` do model em 400 com os campos.\n\nAs regras que só o model conhece (nome único na barbearia, conta de outro papel) viram\nresposta normal da API, em vez de 500.",
+                "description": "Um serviço do catálogo, com a restrição de quem o atende.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -855,11 +860,17 @@
                             "type": "integer"
                         },
                         "description": "Restringe quem atende este serviço. Vazio: qualquer profissional ativo."
+                    },
+                    "is_restricted": {
+                        "type": "boolean",
+                        "readOnly": true,
+                        "description": "Há restrição de profissionais. Na leitura pública `professional_ids` traz só os ativos: restrito com a lista vazia significa que ninguém atende no momento."
                     }
                 },
                 "required": [
                     "duration_minutes",
                     "id",
+                    "is_restricted",
                     "name",
                     "price"
                 ]

@@ -306,6 +306,30 @@ def test_fk_para_registro_de_outro_tenant_e_recusada(ryu: Tenant, ken: Tenant) -
 
 
 @pytest.mark.django_db
+def test_fk_em_lote_e_em_update_tambem_e_conferida(ryu: Tenant, ken: Tenant) -> None:
+    with tenant_context(ryu):
+        nota_ryu = Note.objects.create(title="corte")
+    with tenant_context(ken):
+        nota_ken = Note.objects.create(title="barba")
+        tag = Tag.objects.create(note=nota_ken, label="ok")
+        # bulk_create: por instância e por id cru
+        with pytest.raises(TenantMismatch):
+            Tag.objects.bulk_create([Tag(note=nota_ryu, label="cruzada")])
+        with pytest.raises(TenantMismatch):
+            Tag.objects.bulk_create([Tag(note_id=nota_ryu.pk, label="cruzada")])
+        # update() da FK, por instância e por id
+        with pytest.raises(TenantMismatch):
+            Tag.objects.filter(pk=tag.pk).update(note=nota_ryu)
+        with pytest.raises(TenantMismatch):
+            Tag.objects.filter(pk=tag.pk).update(note_id=nota_ryu.pk)
+        # bulk_update() só confere as FKs listadas em `fields`
+        tag.note = nota_ryu
+        with pytest.raises(TenantMismatch):
+            Tag.objects.bulk_update([tag], ["note"])
+        assert Tag.objects.get(pk=tag.pk).note_id == nota_ken.pk
+
+
+@pytest.mark.django_db
 def test_escritas_em_lote_nao_cruzam_tenant(ryu: Tenant, ken: Tenant) -> None:
     with tenant_context(ryu):
         nota_ryu = Note.objects.create(title="corte")
