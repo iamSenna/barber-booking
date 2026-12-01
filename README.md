@@ -28,7 +28,13 @@ make down    # para tudo (mantém os dados)
 make reset   # para tudo e apaga os volumes
 ```
 
-A api sobe em http://localhost:8000 (o admin fica em `/admin/`). Na subida ela roda as migrations. O código de `backend/` é montado no container, então o servidor recarrega sozinho quando você salva um arquivo.
+A api sobe em http://localhost:8000:
+
+- `GET /api/v1/health`: 200 quando o banco e o Redis respondem, 503 quando algum falha (é o healthcheck do compose)
+- `/api/v1/docs`: Swagger UI; o OpenAPI fica em `/api/v1/schema`
+- `/admin/`: admin do Django
+
+Na subida ela roda as migrations. O código de `backend/` é montado no container, então o servidor recarrega sozinho quando você salva um arquivo.
 
 As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev e podem ser trocados com variáveis de ambiente (exportadas no shell ou num arquivo de ambiente na raiz, que fica fora do git):
 
@@ -42,11 +48,17 @@ As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev 
 | `DJANGO_DEBUG` | `1` | |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,.localhost,127.0.0.1` | inclui os subdomínios `*.localhost` dos tenants |
 
+### Settings
+
+`backend/config/settings/` tem `base.py` (comum), `dev.py` (compose, testes e CI) e `prod.py` (atrás de proxy com TLS). O `manage.py` usa `dev` por padrão; `wsgi.py` e `asgi.py` usam `prod`. Para trocar, defina `DJANGO_SETTINGS_MODULE`.
+
+Em prod, além das variáveis acima: `DJANGO_ALLOWED_HOSTS` precisa ser definida (sem padrão: vazia, toda requisição dá 400), `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECURE_HSTS_SECONDS` (padrão `3600`), `DJANGO_SECURE_HSTS_PRELOAD` (padrão `0`), `DJANGO_API_DOCS_ENABLED` (padrão `0`, esconde schema e docs) e `DJANGO_CONN_MAX_AGE` (padrão `60`).
+
 ## CI
 
 Todo PR para a `main` roda o workflow `.github/workflows/ci.yml`:
 
-- `backend`: ruff (lint e formatação), mypy e pytest com Postgres 16
+- `backend`: ruff (lint e formatação), mypy e pytest com Postgres 16 e Redis 7; o pytest inclui a geração do OpenAPI sem warnings e o `check --deploy` das settings de prod
 - `frontend`: lint, typecheck e build (`npm run lint`, `npm run typecheck`, `npm run build`); até o app existir (issue #6) o job passa sem rodar nada
 - `gitleaks`: procura segredos no histórico inteiro
 - `autoria`: autor e committer de cada commit do PR precisam estar em `.github/allowed-authors.txt`
@@ -59,6 +71,6 @@ pip install -r requirements-dev.txt
 ruff check . && ruff format --check . && mypy . && pytest
 ```
 
-O mypy e o pytest leem as mesmas variáveis do compose (`DJANGO_SECRET_KEY`, `POSTGRES_*`); para o pytest, com `make up` rodando, use `POSTGRES_HOST=localhost`.
+O mypy e o pytest leem as mesmas variáveis do compose (`DJANGO_SECRET_KEY`, `POSTGRES_*`, `REDIS_URL`); para o pytest, com `make up` rodando, use `POSTGRES_HOST=localhost` e `REDIS_URL=redis://localhost:6379/0`.
 
 A checagem de autoria também roda local: `scripts/check-authors.sh origin/main HEAD`.

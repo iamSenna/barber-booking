@@ -18,6 +18,7 @@ services:
              python manage.py runserver 0.0.0.0:8000"
     environment:
       <<: *db-env
+      DJANGO_SETTINGS_MODULE: config.settings.dev
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       REDIS_URL: redis://redis:6379/0
@@ -34,7 +35,12 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "manage.py", "check", "--database", "default"]
+      test:
+        - CMD
+        - python
+        - -c
+        # Sem espaços: o podman compose quebra o argumento neles.
+        - __import__('urllib.request').request.urlopen('http://localhost:8000/api/v1/health',timeout=5)
       interval: 10s
       timeout: 10s
       retries: 5
