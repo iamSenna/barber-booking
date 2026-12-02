@@ -1,9 +1,9 @@
 # ADR 0003 · Conta por barbearia e sessão presa ao subdomínio
 
-- Status: aceito (PR #21, 2026-12-01)
+- Status: aceito (PR #21, 2026-12-01); item 6 parcialmente substituído pela ADR 0005 (cliente sem senha, 2026-12-02)
 - Data: 2026-12-01
 - Decide: iamSenna
-- Relacionadas: ADR 0002 (tenant pelo host)
+- Relacionadas: ADR 0002 (tenant pelo host), ADR 0005 (cliente sem senha)
 
 ## Contexto
 

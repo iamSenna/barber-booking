@@ -1,0 +1,79 @@
+# ADR 0005 · Cliente sem senha: a identidade do cliente é o telefone
+
+- Status: aceito (PR #29, 2026-12-02)
+- Data: 2026-12-02
+- Decide: iamSenna
+- Relacionadas: ADR 0003 (conta por barbearia; substitui parte do item 6), issues #16 e #17
+
+## Contexto
+
+A ADR 0003 previa login por telefone **e senha** para toda conta, e a #17 descrevia o cadastro
+do cliente no fim do agendamento como "telefone já preenchido, só define senha". Na revisão
+macro de 02/12/2026 isso foi questionado: o cliente agenda uma vez a cada duas ou três semanas,
+no celular, pelo link que o barbeiro mandou no WhatsApp. Uma senha nesse ponto é atrito que
+não protege nada de valor (a reserva não é segredo nem tem pagamento na v0.2) e vira "esqueci
+a senha" para o barbeiro resolver, porque a recuperação por WhatsApp só chega na v0.3.
+
+A senha continua fazendo sentido para quem opera a barbearia (dono e profissionais), que
+entram no painel todo dia e mexem na agenda dos outros.
+
+## Decisão
+
+1. **Conta de cliente não tem senha.** `role=client` **de barbearia** (`tenant` preenchido)
+   nasce com `set_unusable_password()` e nunca recebe uma. O `TenantPhoneBackend` recusa login
+   por senha para essas contas mesmo que alguém defina uma pelo admin: a rota
+   `POST /api/v1/auth/login` é só de dono e profissional. Contas da plataforma (`tenant` nulo,
+   as do admin e do `createsuperuser`) ficam fora dessa regra e continuam entrando por senha,
+   qualquer que seja o `role` (hoje o `createsuperuser` deixa o padrão `client`).
+2. **A identidade do cliente é o telefone na barbearia.** O que já existe continua valendo:
+   `UniqueConstraint(tenant, phone)`, um `User` por telefone por barbearia, histórico preso à
+   barbearia. Não há verificação do telefone na v0.2 (aceito no piloto, como a ADR 0003 já
+   aceitava para a senha).
+3. **Cadastro no fim do agendamento, sem conta "aberta".** `POST /api/v1/bookings` (#16)
+   recebe `phone` e `name` junto com serviço, profissional e horário; o service acha ou cria o
+   `User` cliente e grava a reserva na mesma transação. A resposta **não** abre sessão: quem
+   diz um telefone não passa a ver as reservas daquele telefone. A criação é **idempotente**:
+   repetir o mesmo pedido (mesmo telefone, profissional, serviço e horário, reserva ainda ativa)
+   devolve a reserva já feita com um token novo, em vez de "horário indisponível", para a
+   resposta perdida na rede não deixar o cliente sem o link.
+4. **"Meu horário" por link assinado na v0.2.** A resposta da reserva traz um token assinado
+   (`django.core.signing`, com `booking_id` e `tenant_id`, válido até o fim do horário) e a tela
+   de confirmação mostra o link `/r/<token>`, que o cliente guarda ou recebe pelo WhatsApp do
+   barbeiro. `GET /api/v1/bookings/r/<token>`, `POST …/cancel` e `POST …/reschedule` aceitam
+   esse token no lugar da sessão e só alcançam aquela reserva. Remarcar devolve um token novo,
+   válido até o fim do **novo** horário, e a tela troca o link. Na v0.3 o código no WhatsApp
+   verifica o telefone e aí abre uma sessão de cliente com todas as reservas dele; o link
+   assinado continua valendo como atalho.
+5. **Sem senha, a proteção contra abuso vai para a criação da reserva:** Turnstile e rate
+   limit por IP e por telefone em `POST /api/v1/bookings` (já previstos na #17 para o cadastro;
+   passam a ser obrigatórios ali). `AUTH_LOGIN_RATE` segue só para o painel.
+6. **A rota `/` da SPA deixa de ser login.** Ela vira o fluxo de agendamento (#17); a tela de
+   login por senha fica em `/painel`. Virar profissional ou dono é o dono definir papel e senha
+   pelo painel ou pelo admin; a regra "User não vira cliente enquanto estiver ligado a
+   profissional ativo" continua.
+
+## Alternativas consideradas
+
+| Alternativa | Por que não |
+| --- | --- |
+| Senha no fim do agendamento (como a #17 descrevia) | Atrito na hora de converter, e "esqueci a senha" sem self-service até a v0.3. O que ela protegeria (ver e cancelar a própria reserva) o link assinado protege igual, sem segredo para lembrar. |
+| Abrir sessão só com o telefone | Qualquer um que digite um telefone veria e cancelaria as reservas daquele número. |
+| Código por SMS já na v0.2 | Custo por mensagem e mais uma integração antes do agente de WhatsApp, que é onde o código vai morar. |
+| Link mágico por e-mail | O público não usa e-mail; o telefone já é a identidade no WhatsApp. |
+| Decidir depois da #16 | A #16 teria de aceitar os dois modelos; é mais barato fixar agora, antes do primeiro service de reserva. |
+
+## Consequências
+
+- ADR 0003, item 6: `POST /api/v1/auth/login` passa a valer só para dono e profissional; o
+  resto da ADR (conta por barbearia, cookie sem `Domain`, defesa no middleware) não muda.
+- #16 recebe `phone` e `name` na criação, acha ou cria o cliente na transação, trata a
+  repetição do mesmo pedido como idempotente, devolve token novo ao remarcar e expõe as rotas
+  por token assinado além das de sessão (dono e profissional). A recusa de senha para cliente
+  de barbearia no `TenantPhoneBackend` também entra na #16, com teste de que a conta da
+  plataforma continua entrando no admin. `GET /api/v1/bookings/me`
+  fica para a v0.3, quando existir sessão de cliente.
+- #17 perde a tela de senha; o passo final pede telefone e nome, e a confirmação mostra o link
+  "Meu horário". Turnstile e rate limit ficam na criação da reserva.
+- O `LoginPage` atual continua existindo, mas só é usado em `/painel`.
+- Uma conta de cliente criada antes desta ADR com senha definida passa a não logar por ela:
+  hoje não existe nenhuma fora de dev.
