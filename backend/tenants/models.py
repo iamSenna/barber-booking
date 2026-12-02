@@ -8,7 +8,7 @@ from typing import Any, ClassVar, TypeVar, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ValidationError
-from django.core.validators import RegexValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models import Q, QuerySet
 
@@ -37,6 +37,10 @@ def validate_not_reserved(value: str) -> None:
         )
 
 
+MAX_NOTICE_MINUTES = 7 * 24 * 60  # uma semana
+MAX_HORIZON_DAYS = 365
+
+
 def validate_timezone(value: str) -> None:
     try:
         ZoneInfo(value)
@@ -62,6 +66,17 @@ class Tenant(models.Model):
     )
     # Tokens do tema (cores, fontes, raio) que o front aplica como variáveis CSS no boot.
     theme = models.JSONField(default=dict, blank=True)
+    # Regras de reserva pelo link (#15): quanto antes o cliente tem que marcar e até quando.
+    booking_min_notice_minutes = models.PositiveIntegerField(
+        "antecedência mínima (min)",
+        default=60,
+        validators=[MaxValueValidator(MAX_NOTICE_MINUTES)],
+    )
+    booking_horizon_days = models.PositiveSmallIntegerField(
+        "horizonte (dias)",
+        default=30,
+        validators=[MinValueValidator(1), MaxValueValidator(MAX_HORIZON_DAYS)],
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -76,6 +91,16 @@ class Tenant(models.Model):
             ),
             models.CheckConstraint(
                 condition=~Q(slug__in=sorted(RESERVED_SLUGS)), name="tenant_slug_not_reserved"
+            ),
+            models.CheckConstraint(
+                condition=Q(booking_min_notice_minutes__lte=MAX_NOTICE_MINUTES),
+                name="tenant_booking_notice_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    booking_horizon_days__gte=1, booking_horizon_days__lte=MAX_HORIZON_DAYS
+                ),
+                name="tenant_booking_horizon_range",
             ),
         ]
 

@@ -52,3 +52,20 @@ class AvailabilityExceptionSerializer(AgendaSerializer):
         model = AvailabilityException
         fields = ["id", "professional", "date", "start", "end", "note"]
         validators: list[Any] = []  # idem; e `start` nulo precisa continuar permitido
+
+
+class SlotSerializer(serializers.Serializer[Any]):
+    """Um horário livre, no fuso da barbearia (com offset)."""
+
+    start = serializers.DateTimeField(help_text="Início, no fuso da barbearia.")
+    end = serializers.DateTimeField(help_text="Fim, no fuso da barbearia.")
+    professional = serializers.IntegerField(help_text="Profissional que atende nesse horário.")
+
+
+class SlotsSerializer(serializers.Serializer[Any]):
+    """Resposta de `GET /slots` (#15): só leitura, montada pela view."""
+
+    day = serializers.DateField()
+    timezone = serializers.CharField()
+    step_minutes = serializers.IntegerField()
+    slots = SlotSerializer(many=True)
