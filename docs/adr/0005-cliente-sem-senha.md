@@ -19,9 +19,12 @@ entram no painel todo dia e mexem na agenda dos outros.
 
 ## Decisão
 
-1. **Conta de cliente não tem senha.** `role=client` nasce com `set_unusable_password()` e
-   nunca recebe uma. O `TenantPhoneBackend` recusa login por senha para `client` mesmo que
-   alguém defina uma pelo admin: a rota `POST /api/v1/auth/login` é só de dono e profissional.
+1. **Conta de cliente não tem senha.** `role=client` **de barbearia** (`tenant` preenchido)
+   nasce com `set_unusable_password()` e nunca recebe uma. O `TenantPhoneBackend` recusa login
+   por senha para essas contas mesmo que alguém defina uma pelo admin: a rota
+   `POST /api/v1/auth/login` é só de dono e profissional. Contas da plataforma (`tenant` nulo,
+   as do admin e do `createsuperuser`) ficam fora dessa regra e continuam entrando por senha,
+   qualquer que seja o `role` (hoje o `createsuperuser` deixa o padrão `client`).
 2. **A identidade do cliente é o telefone na barbearia.** O que já existe continua valendo:
    `UniqueConstraint(tenant, phone)`, um `User` por telefone por barbearia, histórico preso à
    barbearia. Não há verificação do telefone na v0.2 (aceito no piloto, como a ADR 0003 já
@@ -29,12 +32,16 @@ entram no painel todo dia e mexem na agenda dos outros.
 3. **Cadastro no fim do agendamento, sem conta "aberta".** `POST /api/v1/bookings` (#16)
    recebe `phone` e `name` junto com serviço, profissional e horário; o service acha ou cria o
    `User` cliente e grava a reserva na mesma transação. A resposta **não** abre sessão: quem
-   diz um telefone não passa a ver as reservas daquele telefone.
+   diz um telefone não passa a ver as reservas daquele telefone. A criação é **idempotente**:
+   repetir o mesmo pedido (mesmo telefone, profissional, serviço e horário, reserva ainda ativa)
+   devolve a reserva já feita com um token novo, em vez de "horário indisponível", para a
+   resposta perdida na rede não deixar o cliente sem o link.
 4. **"Meu horário" por link assinado na v0.2.** A resposta da reserva traz um token assinado
    (`django.core.signing`, com `booking_id` e `tenant_id`, válido até o fim do horário) e a tela
    de confirmação mostra o link `/r/<token>`, que o cliente guarda ou recebe pelo WhatsApp do
    barbeiro. `GET /api/v1/bookings/r/<token>`, `POST …/cancel` e `POST …/reschedule` aceitam
-   esse token no lugar da sessão e só alcançam aquela reserva. Na v0.3 o código no WhatsApp
+   esse token no lugar da sessão e só alcançam aquela reserva. Remarcar devolve um token novo,
+   válido até o fim do **novo** horário, e a tela troca o link. Na v0.3 o código no WhatsApp
    verifica o telefone e aí abre uma sessão de cliente com todas as reservas dele; o link
    assinado continua valendo como atalho.
 5. **Sem senha, a proteção contra abuso vai para a criação da reserva:** Turnstile e rate
@@ -59,8 +66,11 @@ entram no painel todo dia e mexem na agenda dos outros.
 
 - ADR 0003, item 6: `POST /api/v1/auth/login` passa a valer só para dono e profissional; o
   resto da ADR (conta por barbearia, cookie sem `Domain`, defesa no middleware) não muda.
-- #16 recebe `phone` e `name` na criação, acha ou cria o cliente na transação, e expõe as
-  rotas por token assinado além das de sessão (dono e profissional). `GET /api/v1/bookings/me`
+- #16 recebe `phone` e `name` na criação, acha ou cria o cliente na transação, trata a
+  repetição do mesmo pedido como idempotente, devolve token novo ao remarcar e expõe as rotas
+  por token assinado além das de sessão (dono e profissional). A recusa de senha para cliente
+  de barbearia no `TenantPhoneBackend` também entra na #16, com teste de que a conta da
+  plataforma continua entrando no admin. `GET /api/v1/bookings/me`
   fica para a v0.3, quando existir sessão de cliente.
 - #17 perde a tela de senha; o passo final pede telefone e nome, e a confirmação mostra o link
   "Meu horário". Turnstile e rate limit ficam na criação da reserva.
