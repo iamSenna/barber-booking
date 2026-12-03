@@ -61,6 +61,14 @@ class ReservaNaoAtiva(ReservaRecusada):
     default_message = "Esta reserva já foi cancelada ou encerrada."
 
 
+class TelefoneDeEquipe(ReservaRecusada):
+    """O telefone é de uma conta `owner` ou `professional` desta barbearia: a equipe não vira
+    cliente de si mesma, e uma reserva nunca fica presa a uma conta que não é `client`."""
+
+    code = "telefone_de_equipe"
+    default_message = "Este telefone pertence à equipe da barbearia."
+
+
 class PrazoDeCancelamentoVencido(ReservaRecusada):
     """O cliente passou do prazo da barbearia (`Tenant.booking_cancel_min_hours`)."""
 

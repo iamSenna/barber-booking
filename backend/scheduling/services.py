@@ -27,6 +27,7 @@ from .exceptions import (
     PrazoDeCancelamentoVencido,
     ReservaNaoAtiva,
     ServicoNaoAtendido,
+    TelefoneDeEquipe,
 )
 from .models import ACTIVE_STATUSES, Booking, BookingSource, BookingStatus
 from .selectors import Slot, horarios_livres, reservas_ativas
@@ -53,39 +54,45 @@ def criar_reserva(
     """Reserva `service` com `professional` começando em `inicio` para o cliente de `phone`.
 
     O cliente é a conta `role=client` do telefone nesta barbearia; sem conta, nasce uma sem
-    senha (ADR 0005) na mesma transação. Só entra horário que `horarios_livres` (#15)
-    oferece: `HorarioIndisponivel` quando já há reserva ativa cruzando, `HorarioForaDaAgenda`
-    nos demais casos (fora da janela, fora da grade, sem antecedência, além do horizonte).
-    O mesmo pedido repetido (mesmo telefone, profissional, serviço e horário, reserva ainda
-    ativa) devolve a reserva existente com `repetida=True`, também quando duas requisições
-    iguais chegam juntas. Telefone fora do E.164 levanta o `ValidationError` do Django.
+    senha (ADR 0005) na mesma transação, e `name` só entra nela: quem já tem conta não tem
+    o perfil alterado por um pedido público, que ainda não provou controlar o telefone.
+    Telefone de dono ou profissional é `TelefoneDeEquipe`. Só entra horário que
+    `horarios_livres` (#15) oferece: `HorarioIndisponivel` quando já há reserva ativa cruzando,
+    `HorarioForaDaAgenda` nos demais casos (fora da janela, fora da grade, sem antecedência,
+    além do horizonte). O mesmo pedido repetido (mesmo telefone, profissional, serviço e
+    horário, reserva ainda ativa) devolve a reserva existente com `repetida=True`, também
+    quando duas requisições iguais chegam juntas. Telefone fora do E.164 levanta o
+    `ValidationError` do Django; `inicio` sem fuso, `ValueError`.
+
+    A agenda do profissional fica travada durante a transação (o mesmo lock das escritas de
+    agenda): uma edição de janela não passa entre a checagem do horário e a gravação.
     """
     tenant = require_tenant()
     _mesma_barbearia(tenant, professional, service)
+    _exigir_fuso(inicio)
     phone = phone.strip()
     validate_e164(phone)
     agora = agora or timezone.now()
 
     with transaction.atomic():
-        cliente = User.objects.filter(tenant=tenant, phone=phone).first()
+        _travar_agenda(professional.pk)
+        cliente = _cliente_por_telefone(tenant, phone)
         if cliente is not None:
             igual = _reserva_igual(cliente, professional, service, inicio)
             if igual is not None:
                 return ReservaFeita(igual, repetida=True)
-        slot = _slot_valido(professional, service, inicio, agora)
+        try:
+            slot = _slot_valido(professional, service, inicio, agora)
+        except HorarioIndisponivel:
+            # O horário pode estar tomado pelo mesmo pedido, confirmado por outra transação
+            # depois da leitura do cliente acima.
+            return _ou_repetida(tenant, phone, professional, service, inicio)
         if cliente is None:
             cliente = _criar_cliente(tenant, phone, name)
-        elif name and not cliente.name:
-            cliente.name = name
-            cliente.save(update_fields=["name"])
         try:
             reserva = _gravar(professional, cliente, service, slot, BookingStatus.CONFIRMED, source)
         except HorarioIndisponivel:
-            # Outra transação com o mesmo pedido acabou de confirmar: é a mesma reserva.
-            igual = _reserva_igual(cliente, professional, service, inicio)
-            if igual is None:
-                raise
-            return ReservaFeita(igual, repetida=True)
+            return _ou_repetida(tenant, phone, professional, service, inicio)
     return ReservaFeita(reserva, repetida=False)
 
 
@@ -118,9 +125,15 @@ def remarcar_reserva(
     """Cancela `reserva` e cria outra no `novo_inicio`, para o mesmo cliente, profissional e
     serviço, numa transação só: se o novo horário não serve, nada muda e a original continua
     ativa. Devolve a reserva nova; a original fica `cancelled`. Mesmo prazo do cancelamento.
+
+    Trava a agenda do profissional antes da reserva: duas remarcações cruzadas (cada uma para
+    o horário da outra) entram em fila em vez de se bloquearem no banco, e a segunda recebe
+    `HorarioIndisponivel` como qualquer outra.
     """
+    _exigir_fuso(novo_inicio)
     agora = agora or timezone.now()
     with transaction.atomic():
+        _travar_agenda(reserva.professional_id)
         atual = _travar_ativa(reserva, forcar=forcar, agora=agora)
         status, origem = atual.status, source or atual.source
         atual.status = BookingStatus.CANCELLED
@@ -143,6 +156,29 @@ def _mesma_barbearia(tenant: Tenant, professional: Professional, service: Servic
             )
 
 
+def _exigir_fuso(inicio: datetime) -> None:
+    """Antes de qualquer comparação: um `inicio` sem fuso seria lido no fuso do servidor e
+    poderia até bater com uma reserva existente."""
+    if timezone.is_naive(inicio):
+        raise ValueError("inicio precisa ter fuso horário")
+
+
+def _travar_agenda(professional_id: int) -> None:
+    """`SELECT ... FOR UPDATE` na linha do profissional, o mesmo lock que as escritas de agenda
+    (`AgendaSerializer.lock_for_write`) usam: reservas e edições de janela do mesmo profissional
+    entram em fila. Fora do tenant corrente a linha não existe e nada é travado; quem chamou
+    falha logo depois no próprio objeto."""
+    list(Professional.objects.select_for_update().filter(pk=professional_id).values_list("pk"))
+
+
+def _cliente_por_telefone(tenant: Tenant, phone: str) -> User | None:
+    """A conta deste telefone na barbearia, se houver; só serve se for `client`."""
+    cliente: User | None = User.objects.filter(tenant=tenant, phone=phone).first()
+    if cliente is not None and cliente.role != Role.CLIENT:
+        raise TelefoneDeEquipe()
+    return cliente
+
+
 def _criar_cliente(tenant: Tenant, phone: str, name: str) -> User:
     try:
         with transaction.atomic():
@@ -150,7 +186,22 @@ def _criar_cliente(tenant: Tenant, phone: str, name: str) -> User:
             return User.objects.create_user(phone, None, tenant=tenant, name=name, role=Role.CLIENT)
     except IntegrityError:
         # Outra requisição criou a conta deste telefone no meio do caminho.
-        return User.objects.get(tenant=tenant, phone=phone)
+        cliente = _cliente_por_telefone(tenant, phone)
+        if cliente is None:
+            raise
+        return cliente
+
+
+def _ou_repetida(
+    tenant: Tenant, phone: str, professional: Professional, service: Service, inicio: datetime
+) -> ReservaFeita:
+    """Depois de um `HorarioIndisponivel`: se quem ocupa o horário é este mesmo pedido,
+    confirmado por outra transação, devolve-o como repetido; senão, o erro segue."""
+    cliente = _cliente_por_telefone(tenant, phone)
+    igual = _reserva_igual(cliente, professional, service, inicio) if cliente else None
+    if igual is None:
+        raise HorarioIndisponivel()
+    return ReservaFeita(igual, repetida=True)
 
 
 def _reserva_igual(
@@ -174,8 +225,6 @@ def _slot_valido(
     professional: Professional, service: Service, inicio: datetime, agora: datetime
 ) -> Slot:
     """O `Slot` de `inicio` com a duração do serviço, se `horarios_livres` o oferece."""
-    if timezone.is_naive(inicio):
-        raise ValueError("inicio precisa ter fuso horário")
     if not professional.is_active or not service.is_active:
         raise ServicoNaoAtendido()
     restrito = service.professionals.exists()

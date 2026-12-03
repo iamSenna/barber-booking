@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models import Role, User
 from catalog.models import Professional, Service
@@ -18,6 +19,7 @@ from scheduling.exceptions import (
     ReservaNaoAtiva,
     ReservaRecusada,
     ServicoNaoAtendido,
+    TelefoneDeEquipe,
 )
 from scheduling.models import (
     Availability,
@@ -134,9 +136,47 @@ def test_cliente_que_ja_existe_e_reaproveitado(
     assert User.objects.filter(tenant=ryu).count() == 2
     chun_li.refresh_from_db()
     cammy.refresh_from_db()
-    # Nome só preenche quando estava vazio; a senha de quem tinha continua valendo.
-    assert chun_li.name == "Chun-Li" and chun_li.check_password(SENHA)
+    # Um pedido público não prova que controla o telefone: nome e senha de quem já tem conta
+    # ficam como estavam (o nome do pedido só entra em conta nova).
+    assert chun_li.name == "" and chun_li.check_password(SENHA)
     assert cammy.name == "Cammy White"
+
+
+def test_telefone_da_equipe_nao_reserva_como_cliente(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    dono = User.objects.create_user("+5511999990001", SENHA, tenant=ryu, role=Role.OWNER)
+    User.objects.create_user("+5511999990002", SENHA, tenant=ryu, role=Role.PROFESSIONAL)
+
+    for phone in (dono.phone, "+5511999990002"):
+        with pytest.raises(TelefoneDeEquipe) as erro:
+            reservar(guile, corte, "12:00", phone=phone)
+        assert erro.value.code == "telefone_de_equipe"
+
+    assert not Booking.objects.exists()
+    assert User.objects.filter(tenant=ryu).count() == 2
+    dono.refresh_from_db()
+    assert dono.role == Role.OWNER
+
+
+def test_reserva_e_remarcacao_travam_a_agenda_do_profissional(
+    guile: Professional, corte: Service
+) -> None:
+    tabela = Professional._meta.db_table
+
+    def travou(queries: list[dict[str, str]]) -> bool:
+        return any("FOR UPDATE" in q["sql"] and tabela in q["sql"] for q in queries)
+
+    with CaptureQueriesContext(connection) as criando:
+        reserva = reservar(guile, corte, "12:00")
+    with CaptureQueriesContext(connection) as remarcando:
+        remarcar_reserva(reserva, utc("13:00"), agora=CEDO)
+
+    # O mesmo lock das escritas de agenda (`AgendaSerializer.lock_for_write`), tomado antes
+    # de ler horários ou travar a reserva.
+    assert travou(criando.captured_queries) and travou(remarcando.captured_queries)
+    primeiro = next(q["sql"] for q in remarcando.captured_queries if "FOR UPDATE" in q["sql"])
+    assert tabela in primeiro
 
 
 def test_telefone_invalido_nao_grava_nada(guile: Professional, corte: Service) -> None:
@@ -167,9 +207,10 @@ def test_horario_de_outro_cliente_e_indisponivel(guile: Professional, corte: Ser
     for inicio in ("12:30", "12:15", "12:45"):
         with pytest.raises(HorarioIndisponivel):
             reservar(guile, corte, inicio, phone=CAMMY)
+    # Pedido recusado não deixa conta nova para trás.
+    assert not User.objects.filter(phone=CAMMY).exists()
     # Encostar pode.
     assert reservar(guile, corte, "13:00", phone=CAMMY).slot == faixa("13:00", "13:30")
-    # Pedido recusado não deixa conta nova para trás.
     assert User.objects.filter(phone=CAMMY).count() == 1
     assert Booking.objects.count() == 2
 
@@ -210,14 +251,20 @@ def test_dia_sem_atendimento_e_fora_da_agenda(guile: Professional, corte: Servic
 
 
 def test_inicio_sem_fuso_e_erro_de_programacao(guile: Professional, corte: Service) -> None:
+    # Com uma reserva do mesmo cliente às 12:00Z já feita: o valor sem fuso, lido no fuso do
+    # servidor, bateria com ela, e mesmo assim não pode voltar como "repetida".
+    reserva = reservar(guile, corte, "12:00")
+    sem_fuso = datetime(2026, 12, 7, 12)
+
     with pytest.raises(ValueError, match="fuso"):
         criar_reserva(
-            professional=guile,
-            service=corte,
-            inicio=datetime(2026, 12, 7, 12),
-            phone=CHUN_LI,
-            agora=AGORA,
+            professional=guile, service=corte, inicio=sem_fuso, phone=CHUN_LI, agora=AGORA
         )
+    with pytest.raises(ValueError, match="fuso"):
+        remarcar_reserva(reserva, sem_fuso, agora=CEDO)
+
+    reserva.refresh_from_db()
+    assert reserva.is_active and Booking.objects.count() == 1
 
 
 def test_servico_nao_atendido(ryu: Tenant, guile: Professional, corte: Service) -> None:
