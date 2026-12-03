@@ -1,10 +1,15 @@
 """Erros de domínio da agenda. Quem chama os services (#16), a API e o agente (v0.3) tratam
-estas exceções, nunca o `IntegrityError` do banco."""
+estas exceções, nunca o `IntegrityError` do banco.
+
+Todas descendem de `ReservaRecusada` e têm um `code` estável, para a API e o agente
+distinguirem os casos sem comparar mensagens.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import ClassVar
 
 from django.db import IntegrityError, transaction
 
@@ -13,15 +18,54 @@ from django.db import IntegrityError, transaction
 NO_OVERLAP_CONSTRAINT = "scheduling_booking_no_overlap"
 
 
-class HorarioIndisponivel(Exception):
+class ReservaRecusada(Exception):
+    """Base dos erros de negócio de reservar, cancelar e remarcar."""
+
+    code: ClassVar[str] = "reserva_recusada"
+    default_message: ClassVar[str] = "A reserva não pôde ser feita."
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message or self.default_message)
+
+
+class HorarioIndisponivel(ReservaRecusada):
     """O horário já está tomado por outra reserva ativa do mesmo profissional.
 
     Vem da constraint de exclusão, então vale também entre duas transações simultâneas:
     a segunda espera a primeira terminar e, se ela confirmou, cai aqui.
     """
 
-    def __init__(self, message: str = "Este horário já está reservado.") -> None:
-        super().__init__(message)
+    code = "horario_indisponivel"
+    default_message = "Este horário já está reservado."
+
+
+class HorarioForaDaAgenda(ReservaRecusada):
+    """O horário não é um dos que `horarios_livres` (#15) oferece: fora da janela do
+    profissional, fora da grade, já passou, sem a antecedência mínima ou além do horizonte."""
+
+    code = "horario_fora_da_agenda"
+    default_message = "Este horário não está disponível na agenda."
+
+
+class ServicoNaoAtendido(ReservaRecusada):
+    """Profissional ou serviço inativo, ou serviço restrito a outros profissionais."""
+
+    code = "servico_nao_atendido"
+    default_message = "Este profissional não atende este serviço."
+
+
+class ReservaNaoAtiva(ReservaRecusada):
+    """Cancelar ou remarcar algo que já foi cancelado, atendido ou marcado como falta."""
+
+    code = "reserva_nao_ativa"
+    default_message = "Esta reserva já foi cancelada ou encerrada."
+
+
+class PrazoDeCancelamentoVencido(ReservaRecusada):
+    """O cliente passou do prazo da barbearia (`Tenant.booking_cancel_min_hours`)."""
+
+    code = "prazo_vencido"
+    default_message = "O prazo para cancelar ou remarcar esta reserva já passou."
 
 
 @contextmanager
