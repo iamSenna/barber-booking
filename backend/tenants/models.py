@@ -39,6 +39,7 @@ def validate_not_reserved(value: str) -> None:
 
 MAX_NOTICE_MINUTES = 7 * 24 * 60  # uma semana
 MAX_HORIZON_DAYS = 365
+MAX_CANCEL_HOURS = 7 * 24  # uma semana
 
 
 def validate_timezone(value: str) -> None:
@@ -77,6 +78,13 @@ class Tenant(models.Model):
         default=30,
         validators=[MinValueValidator(1), MaxValueValidator(MAX_HORIZON_DAYS)],
     )
+    # Até quantas horas antes do horário o cliente ainda cancela ou remarca sozinho (#16).
+    # Zero: até o horário começar. Dono e profissional não têm prazo (`forcar` nos services).
+    booking_cancel_min_hours = models.PositiveSmallIntegerField(
+        "cancelamento até (h antes)",
+        default=2,
+        validators=[MaxValueValidator(MAX_CANCEL_HOURS)],
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -101,6 +109,10 @@ class Tenant(models.Model):
                     booking_horizon_days__gte=1, booking_horizon_days__lte=MAX_HORIZON_DAYS
                 ),
                 name="tenant_booking_horizon_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(booking_cancel_min_hours__lte=MAX_CANCEL_HOURS),
+                name="tenant_booking_cancel_range",
             ),
         ]
 
