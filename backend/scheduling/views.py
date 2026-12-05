@@ -1,26 +1,57 @@
-"""CRUD da disponibilidade (issue #13): o dono mexe na agenda de todos, o profissional só
-na própria. Leitura pública dos horários é a API de horários livres (#15), não esta."""
+"""Agenda pela API: disponibilidade (#13), horários livres (#15) e reserva (#16).
 
+Disponibilidade: o dono mexe na agenda de todos, o profissional só na própria. Reserva:
+criar é público (o fluxo do cliente), cancelar e remarcar são do dono e do profissional pela
+sessão, e do cliente pelo token assinado da própria reserva (ADR 0005). Nenhuma view grava
+`Booking`: tudo passa por `scheduling.services`.
+"""
+
+import logging
 from datetime import date
-from typing import Any
+from typing import Any, NoReturn
 
 from django.db.models import QuerySet
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import serializers, viewsets
-from rest_framework.exceptions import PermissionDenied
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
+from redis.exceptions import RedisError
+from rest_framework import serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
 from rest_framework.views import APIView
 
 from accounts.models import Role
 from accounts.permissions import has_role, is_owner
 from catalog.models import Professional, Service
+from core.serializers import DetailSerializer
 from tenants.views import tenant_or_404
 
-from .models import Availability, AvailabilityException
+from .exceptions import ReservaRecusada
+from .models import Availability, AvailabilityException, Booking, BookingSource
 from .selectors import PASSO_PADRAO, horarios_livres
-from .serializers import AvailabilityExceptionSerializer, AvailabilitySerializer, SlotsSerializer
+from .serializers import (
+    AvailabilityExceptionSerializer,
+    AvailabilitySerializer,
+    BookingCreateSerializer,
+    BookingRepetidaSerializer,
+    BookingRescheduleSerializer,
+    BookingSerializer,
+    BookingWithTokenSerializer,
+    RecusaSerializer,
+    SlotsSerializer,
+)
+from .services import cancelar_reserva, criar_reserva, remarcar_reserva
+from .tokens import TokenInvalido, reserva_do_token, token_da_reserva
+
+logger = logging.getLogger(__name__)
 
 PROFESSIONAL_PARAM = OpenApiParameter(
     "professional", int, description="Só a agenda deste profissional."
@@ -201,3 +232,299 @@ class SlotsView(APIView):
                     {"professional": "Profissional não encontrado ou não atende este serviço."}
                 )
         return list(elegiveis.select_related("tenant"))
+
+
+# --- reserva (#16) ---------------------------------------------------------------------------
+
+
+class ReservaRecusadaAPI(APIException):
+    """`ReservaRecusada` do service na API: 409 com `detail` e o `code` estável da exceção.
+
+    400 fica para o que está mal formado no pedido (telefone, ids); 409 é a agenda ou a reserva
+    recusando um pedido bem formado (horário tomado, fora da agenda, prazo vencido...).
+    """
+
+    status_code = status.HTTP_409_CONFLICT
+
+    def __init__(self, erro: ReservaRecusada) -> None:
+        super().__init__({"detail": str(erro), "code": erro.code})
+
+
+def _recusar(erro: ReservaRecusada) -> NoReturn:
+    raise ReservaRecusadaAPI(erro) from erro
+
+
+def _equipe(request: Request) -> bool:
+    return has_role(request.user, Role.OWNER, Role.PROFESSIONAL)
+
+
+class _ThrottleDeReserva(SimpleRateThrottle):
+    """Limites da criação pública de reserva (ADR 0005, item 5). Dono e profissional logados
+    (painel) ficam fora: o limite é para quem não provou nada ainda.
+
+    Conta por janela fixa com `INCR` no Redis (`cache.add` + `cache.incr`), que é atômico:
+    pedidos simultâneos na borda do limite não passam dele, como passariam com o ler-e-gravar
+    da lista de carimbos do `SimpleRateThrottle`. A chave leva o número da janela, então o
+    `Retry-After` é o que falta para a janela virar, sem ler TTL.
+
+    Com o Redis fora do ar o limite deixa passar e registra um aviso (decisão de 05/12): a
+    reserva continua, porque o lock do profissional e a constraint do banco já impedem a
+    duplicidade; recusar com 503 pararia toda a barbearia por causa do cache.
+    """
+
+    num_requests: int  # os dois vêm do `parse_rate` no `__init__` (os stubs não os declaram)
+    duration: int
+    espera: float = 0.0
+
+    def allow_request(self, request: Request, view: APIView) -> bool:
+        if _equipe(request) or self.rate is None:
+            return True
+        chave = self.get_cache_key(request, view)
+        if chave is None:
+            return True
+        janela, decorrido = divmod(self.timer(), self.duration)
+        self.espera = self.duration - decorrido
+        try:
+            contagem = self._contar(f"{chave}:{int(janela)}")
+        except RedisError:
+            logger.warning("limite %s sem Redis: pedido liberado sem contar", self.scope)
+            return True
+        return contagem <= self.num_requests
+
+    def _contar(self, chave: str) -> int:
+        """`INCR` da janela atual, criando a chave com validade quando ainda não existe."""
+        validade = int(self.duration) + 1
+        self.cache.add(chave, 0, timeout=validade)
+        try:
+            return int(self.cache.incr(chave))
+        except ValueError:  # a chave expirou entre o `add` e o `incr` (janela virando)
+            self.cache.add(chave, 0, timeout=validade)
+            return int(self.cache.incr(chave))
+
+    def wait(self) -> float:
+        return self.espera
+
+
+class BookingIpThrottle(_ThrottleDeReserva):
+    scope = "bookings.ip"
+
+    def get_cache_key(self, request: Request, view: APIView) -> str:
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
+class BookingPhoneThrottle(_ThrottleDeReserva):
+    """Por telefone dentro da barbearia: muitos IPs não fazem muitas reservas no mesmo nome."""
+
+    scope = "bookings.phone"
+
+    def get_cache_key(self, request: Request, view: APIView) -> str | None:
+        phone = request.data.get("phone") if isinstance(request.data, dict) else None
+        if not isinstance(phone, str) or not phone.strip():
+            return None  # o serializer responde 400
+        tenant = tenant_or_404()
+        return self.cache_format % {"scope": self.scope, "ident": f"{tenant.pk}:{phone.strip()}"}
+
+
+MAL_FORMADO = OpenApiResponse(
+    response=OpenApiTypes.OBJECT,
+    description="Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`).",
+)
+LIMITE = OpenApiResponse(
+    response=DetailSerializer,
+    description=(
+        "Limite de pedidos atingido; o header `Retry-After` diz em quantos segundos tentar de novo."
+    ),
+)
+# Pela sessão: 404 é "não existe para você" (reserva de outra agenda, host da plataforma), sem
+# `code` garantido; 409 é sempre a agenda recusando, com `code`.
+RESPOSTAS_DE_RECUSA = {403: DetailSerializer, 404: DetailSerializer, 409: RecusaSerializer}
+# Pelo token: o 404 também tem `code` (`token_invalido`, `platform_host`).
+RESPOSTAS_PELO_TOKEN = {404: RecusaSerializer, 409: RecusaSerializer}
+TOKEN_PARAM = OpenApiParameter(
+    "token", str, OpenApiParameter.PATH, description='Token do link "meu horário" da reserva.'
+)
+
+
+@extend_schema_view(
+    create=extend_schema(
+        summary="Reservar (público)",
+        description=(
+            "Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, "
+            'ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido '
+            "(telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde "
+            "200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP "
+            "e por telefone (429)."
+        ),
+        request=BookingCreateSerializer,
+        responses={
+            201: BookingWithTokenSerializer,
+            200: BookingRepetidaSerializer,
+            400: MAL_FORMADO,
+            404: RecusaSerializer,
+            409: RecusaSerializer,
+            429: LIMITE,
+        },
+        auth=[],
+    ),
+    cancel=extend_schema(
+        summary="Cancelar (dono: qualquer; profissional: da própria agenda)",
+        request=None,
+        responses={200: BookingSerializer, **RESPOSTAS_DE_RECUSA},
+    ),
+    reschedule=extend_schema(
+        summary="Remarcar (dono: qualquer; profissional: da própria agenda)",
+        description="Cancela esta reserva e cria outra no novo horário; devolve a nova.",
+        request=BookingRescheduleSerializer,
+        responses={201: BookingWithTokenSerializer, 400: MAL_FORMADO, **RESPOSTAS_DE_RECUSA},
+    ),
+    by_token=extend_schema(
+        summary="Minha reserva (pelo token)",
+        parameters=[TOKEN_PARAM],
+        responses={200: BookingSerializer, 404: RecusaSerializer},
+        auth=[],
+    ),
+    cancel_by_token=extend_schema(
+        summary="Cancelar minha reserva (pelo token)",
+        description="Até `booking_cancel_min_hours` antes do início; depois, 409 `prazo_vencido`.",
+        parameters=[TOKEN_PARAM],
+        request=None,
+        responses={200: BookingSerializer, **RESPOSTAS_PELO_TOKEN},
+        auth=[],
+    ),
+    reschedule_by_token=extend_schema(
+        summary="Remarcar minha reserva (pelo token)",
+        description=(
+            "Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo, válido "
+            "até o fim do novo horário; o antigo deixa de servir para remarcar ou cancelar."
+        ),
+        parameters=[TOKEN_PARAM],
+        request=BookingRescheduleSerializer,
+        responses={201: BookingWithTokenSerializer, 400: MAL_FORMADO, **RESPOSTAS_PELO_TOKEN},
+        auth=[],
+    ),
+)
+class BookingViewSet(viewsets.GenericViewSet[Booking]):
+    """`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
+
+    - `POST /bookings`: público, cria (cliente pelo link; dono e profissional pelo painel).
+    - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
+      profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
+    - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
+      reserva (ADR 0005), respeitando o prazo da barbearia. Token inválido, vencido, de outra
+      barbearia ou de reserva inexistente: 404 `token_invalido`.
+    """
+
+    lookup_value_regex = r"\d+"
+    serializer_class = BookingSerializer
+    TOKEN = r"r/(?P<token>[^/]+)"  # noqa: S105 (é o padrão da URL, não um segredo)
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        tenant_or_404()
+        super().initial(request, *args, **kwargs)
+
+    def get_permissions(self) -> list[Any]:
+        if self.action in ("cancel", "reschedule"):
+            return [OwnerOrProfessional()]
+        return [AllowAny()]
+
+    def get_throttles(self) -> list[BaseThrottle]:
+        if self.action == "create":
+            return [BookingIpThrottle(), BookingPhoneThrottle()]
+        return []
+
+    def get_queryset(self) -> QuerySet[Booking]:
+        if getattr(self, "swagger_fake_view", False):
+            vazio: QuerySet[Booking] = Booking.all_tenants.none()
+            return vazio
+        queryset: QuerySet[Booking] = Booking.objects.select_related(
+            "professional", "service", "customer", "tenant"
+        )
+        if not is_owner(self.request.user):
+            # Profissional: só as reservas da própria agenda; as outras não existem para ele.
+            queryset = queryset.filter(professional__user_id=self.request.user.pk or 0)
+        return queryset
+
+    def create(self, request: Request) -> Response:
+        dados = BookingCreateSerializer(data=request.data)
+        dados.is_valid(raise_exception=True)
+        pedido = dados.validated_data
+        try:
+            feita = criar_reserva(
+                professional=pedido["professional"],
+                service=pedido["service"],
+                inicio=pedido["start"],
+                phone=pedido["phone"],
+                name=pedido["name"],
+                source=BookingSource.PANEL if _equipe(request) else BookingSource.LINK,
+            )
+        except ReservaRecusada as erro:
+            _recusar(erro)
+        if feita.repetida:
+            # Sem `customer` nem token: repetir o pedido não prova ser o cliente (decisão de 05/12).
+            corpo = BookingRepetidaSerializer(self._reler(feita.reserva)).data
+            return Response(corpo, status=status.HTTP_200_OK)
+        return self._com_token(feita.reserva, token_da_reserva(feita.reserva))
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request: Request, pk: str) -> Response:
+        return self._reserva(self._cancelar(self.get_object(), forcar=True))
+
+    @action(detail=True, methods=["post"])
+    def reschedule(self, request: Request, pk: str) -> Response:
+        nova = self._remarcar(request, self.get_object(), forcar=True)
+        return self._com_token(nova, token_da_reserva(nova))
+
+    @action(detail=False, methods=["get"], url_path=TOKEN, url_name="by-token")
+    def by_token(self, request: Request, token: str) -> Response:
+        return self._reserva(self._pelo_token(token))
+
+    @action(detail=False, methods=["post"], url_path=TOKEN + "/cancel", url_name="cancel-by-token")
+    def cancel_by_token(self, request: Request, token: str) -> Response:
+        return self._reserva(self._cancelar(self._pelo_token(token), forcar=False))
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path=TOKEN + "/reschedule",
+        url_name="reschedule-by-token",
+    )
+    def reschedule_by_token(self, request: Request, token: str) -> Response:
+        nova = self._remarcar(request, self._pelo_token(token), forcar=False)
+        return self._com_token(nova, token_da_reserva(nova))
+
+    # --- apoio -------------------------------------------------------------------------------
+
+    def _pelo_token(self, token: str) -> Booking:
+        try:
+            return reserva_do_token(token)
+        except TokenInvalido as erro:
+            raise NotFound({"detail": str(erro), "code": erro.code}) from erro
+
+    def _cancelar(self, reserva: Booking, *, forcar: bool) -> Booking:
+        try:
+            return cancelar_reserva(reserva, forcar=forcar)
+        except ReservaRecusada as erro:
+            _recusar(erro)
+
+    def _remarcar(self, request: Request, reserva: Booking, *, forcar: bool) -> Booking:
+        dados = BookingRescheduleSerializer(data=request.data)
+        dados.is_valid(raise_exception=True)
+        try:
+            return remarcar_reserva(reserva, dados.validated_data["start"], forcar=forcar)
+        except ReservaRecusada as erro:
+            _recusar(erro)
+
+    def _reler(self, reserva: Booking) -> Booking:
+        """Relida com os vínculos que o serializer mostra (o service devolve sem `tenant`)."""
+        relida: Booking = Booking.objects.select_related(
+            "professional", "service", "customer", "tenant"
+        ).get(pk=reserva.pk)
+        return relida
+
+    def _reserva(self, reserva: Booking) -> Response:
+        return Response(BookingSerializer(self._reler(reserva)).data)
+
+    def _com_token(self, reserva: Booking, token: str) -> Response:
+        """Formato de criar e remarcar: a reserva mais o `token`."""
+        corpo = BookingWithTokenSerializer(self._reler(reserva), context={"token": token}).data
+        return Response(corpo, status=status.HTTP_201_CREATED)

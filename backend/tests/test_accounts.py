@@ -42,8 +42,17 @@ def ken(db: None) -> Tenant:
 
 
 @pytest.fixture
+def conta_ryu(ryu: Tenant) -> User:
+    """Quem entra por senha é a equipe (ADR 0005): uma profissional da barbearia."""
+    return User.objects.create_user(
+        PHONE, SENHA, tenant=ryu, name="Chun-Li", role=Role.PROFESSIONAL
+    )
+
+
+@pytest.fixture
 def cliente_ryu(ryu: Tenant) -> User:
-    return User.objects.create_user(PHONE, SENHA, tenant=ryu, name="Chun-Li")
+    """Cliente com senha definida (como alguém faria pelo admin): ela não serve para entrar."""
+    return User.objects.create_user("+5511999990009", SENHA, tenant=ryu, name="Sakura")
 
 
 @pytest.fixture
@@ -104,11 +113,11 @@ def test_telefone_precisa_ser_e164(ryu: Tenant, phone: str) -> None:
     assert excinfo.value.error_dict["phone"][0].code == "invalid_phone"
 
 
-def test_senha_e_guardada_com_argon2(cliente_ryu: User) -> None:
-    assert cliente_ryu.password.startswith("argon2$")
-    assert cliente_ryu.role == Role.CLIENT
-    assert cliente_ryu.is_platform is False
-    assert str(cliente_ryu) == "Chun-Li"
+def test_senha_e_guardada_com_argon2(conta_ryu: User) -> None:
+    assert conta_ryu.password.startswith("argon2$")
+    assert conta_ryu.role == Role.PROFESSIONAL
+    assert conta_ryu.is_platform is False
+    assert str(conta_ryu) == "Chun-Li"
 
 
 def test_conta_de_tenant_nao_pode_ser_staff(ryu: Tenant) -> None:
@@ -133,21 +142,21 @@ def test_banco_recusa_telefone_papel_ou_chave_errados(ryu: Tenant) -> None:
         User.objects.filter(pk=conta.pk).update(phone="+5511999990002")
 
 
-def test_trocar_telefone_atualiza_a_chave_mesmo_com_update_fields(cliente_ryu: User) -> None:
-    cliente_ryu.phone = "+5511999990002"
-    cliente_ryu.save(update_fields=["phone"])
-    cliente_ryu.refresh_from_db()
-    assert cliente_ryu.login_key == f"{cliente_ryu.tenant_id}:+5511999990002"
+def test_trocar_telefone_atualiza_a_chave_mesmo_com_update_fields(conta_ryu: User) -> None:
+    conta_ryu.phone = "+5511999990002"
+    conta_ryu.save(update_fields=["phone"])
+    conta_ryu.refresh_from_db()
+    assert conta_ryu.login_key == f"{conta_ryu.tenant_id}:+5511999990002"
 
 
-def test_conta_de_barbearia_nao_tem_permissao_do_django(cliente_ryu: User) -> None:
+def test_conta_de_barbearia_nao_tem_permissao_do_django(conta_ryu: User) -> None:
     grupo = Group.objects.create(name="tudo")
     grupo.permissions.set(Permission.objects.all())
-    cliente_ryu.groups.add(grupo)
-    cliente_ryu.user_permissions.set(Permission.objects.all())
-    assert cliente_ryu.get_all_permissions() == set()
-    assert not cliente_ryu.has_perm("accounts.view_user")
-    assert not cliente_ryu.has_module_perms("accounts")
+    conta_ryu.groups.add(grupo)
+    conta_ryu.user_permissions.set(Permission.objects.all())
+    assert conta_ryu.get_all_permissions() == set()
+    assert not conta_ryu.has_perm("accounts.view_user")
+    assert not conta_ryu.has_module_perms("accounts")
 
 
 def test_conta_da_plataforma(admin_plataforma: User) -> None:
@@ -179,15 +188,15 @@ def test_createsuperuser_pede_so_o_telefone(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.mark.django_db
-def test_login_no_host_da_barbearia(cliente_ryu: User) -> None:
+def test_login_no_host_da_barbearia(conta_ryu: User) -> None:
     client = Client(enforce_csrf_checks=True)
     response = login(client, "ryu.localhost")
     assert response.status_code == 200, response.content
     assert response.json() == {
-        "id": cliente_ryu.pk,
+        "id": conta_ryu.pk,
         "phone": PHONE,
         "name": "Chun-Li",
-        "role": "client",
+        "role": "professional",
     }
     assert "sessionid" in client.cookies
     # Sem Domain: o navegador prende o cookie ao host exato.
@@ -200,7 +209,7 @@ def test_login_no_host_da_barbearia(cliente_ryu: User) -> None:
 
 
 @pytest.mark.django_db
-def test_login_exige_csrf(cliente_ryu: User) -> None:
+def test_login_exige_csrf(conta_ryu: User) -> None:
     client = Client(enforce_csrf_checks=True)
     response = client.post(
         LOGIN,
@@ -213,7 +222,7 @@ def test_login_exige_csrf(cliente_ryu: User) -> None:
 
 @pytest.mark.django_db
 def test_login_recusa_senha_errada_e_conta_de_outra_barbearia(
-    cliente_ryu: User, ken: Tenant, client: Client
+    conta_ryu: User, ken: Tenant, client: Client
 ) -> None:
     errada = login(client, "ryu.localhost", password="outra-senha-99")  # noqa: S106
     assert errada.status_code == 400
@@ -232,13 +241,50 @@ def test_conta_de_plataforma_nao_loga_em_host_de_tenant(
 
 
 @pytest.mark.django_db
-def test_conta_de_tenant_nao_loga_em_host_da_plataforma(cliente_ryu: User, client: Client) -> None:
+def test_conta_de_tenant_nao_loga_em_host_da_plataforma(conta_ryu: User, client: Client) -> None:
     assert login(client, "localhost").status_code == 400
 
 
 @pytest.mark.django_db
+def test_cliente_de_barbearia_nao_loga_por_senha(cliente_ryu: User, client: Client) -> None:
+    """ADR 0005, item 1: a rota de login é só de dono e profissional; a senha do cliente,
+    mesmo correta, é recusada como se estivesse errada."""
+    assert cliente_ryu.check_password(SENHA)
+    recusado = login(client, "ryu.localhost", phone=cliente_ryu.phone)
+    assert recusado.status_code == 400
+    assert recusado.json() == {"detail": "Telefone ou senha inválidos."}
+    assert "sessionid" not in client.cookies
+
+
+@pytest.mark.django_db
+def test_recusa_custa_um_hash_tambem_para_conta_sem_senha(
+    conta_ryu: User, ryu: Tenant, client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conta sem senha utilizável (cliente da ADR 0005) e telefone inexistente gastam o mesmo
+    hash de uma conferência real: pelo tempo da recusa não se descobre quem tem conta."""
+    from accounts import backends
+
+    sem_senha = User.objects.create_user("+5511999990009", None, tenant=ryu, role=Role.CLIENT)
+    custos: list[str] = []
+    monkeypatch.setattr(backends, "_mesmo_custo", lambda password: custos.append(password))
+
+    assert login(client, "ryu.localhost", phone="+5511999990099").status_code == 400
+    assert login(client, "ryu.localhost", phone=sem_senha.phone).status_code == 400
+    assert custos == [SENHA, SENHA]
+    # Conta com senha confere a senha de verdade: o custo é o próprio `check_password`.
+    assert login(client, "ryu.localhost", phone=conta_ryu.phone).status_code == 200
+    assert custos == [SENHA, SENHA]
+
+
+@pytest.mark.django_db
+def test_cliente_nasce_sem_senha_utilizavel(ryu: Tenant) -> None:
+    cliente = User.objects.create_user("+5511999990008", None, tenant=ryu, role=Role.CLIENT)
+    assert not cliente.has_usable_password()
+
+
+@pytest.mark.django_db
 def test_sessao_de_uma_barbearia_e_recusada_na_outra(
-    cliente_ryu: User, ken: Tenant, client: Client
+    conta_ryu: User, ken: Tenant, client: Client
 ) -> None:
     assert login(client, "ryu.localhost").status_code == 200
     # O Client do Django manda o cookie para qualquer host, como um atacante faria.
@@ -258,14 +304,14 @@ def test_sessao_de_plataforma_e_recusada_em_host_de_tenant(
 
 
 @pytest.mark.django_db
-def test_health_nao_derruba_a_sessao(cliente_ryu: User, client: Client) -> None:
+def test_health_nao_derruba_a_sessao(conta_ryu: User, client: Client) -> None:
     assert login(client, "ryu.localhost").status_code == 200
     assert client.get(HEALTH, HTTP_HOST="ryu.localhost").status_code == 200
     assert client.get(ME, HTTP_HOST="ryu.localhost").status_code == 200
 
 
 @pytest.mark.django_db
-def test_login_tem_limite_por_ip(cliente_ryu: User, client: Client) -> None:
+def test_login_tem_limite_por_ip(conta_ryu: User, client: Client) -> None:
     for _ in range(10):
         assert login(client, "ryu.localhost", password="errada-1234").status_code == 400  # noqa: S106
     bloqueado = login(client, "ryu.localhost")
@@ -274,7 +320,7 @@ def test_login_tem_limite_por_ip(cliente_ryu: User, client: Client) -> None:
 
 
 @pytest.mark.django_db
-def test_logout(cliente_ryu: User, client: Client) -> None:
+def test_logout(conta_ryu: User, client: Client) -> None:
     assert login(client, "ryu.localhost").status_code == 200
     assert client.post(LOGOUT, HTTP_HOST="ryu.localhost").status_code == 204
     assert client.get(ME, HTTP_HOST="ryu.localhost").status_code == 403
@@ -354,21 +400,23 @@ def test_admin_cria_conta_da_plataforma_com_acesso(admin_plataforma: User, clien
     assert response.status_code == 302, response.content.decode()[:2000]
     suporte = User.objects.get(phone="+5511977770000")
     assert suporte.is_platform and suporte.is_staff and not suporte.is_superuser
+    # Conta da plataforma entra por senha qualquer que seja o `role` (ADR 0005, item 1).
+    assert login(Client(), "localhost", phone="+5511977770000").status_code == 200
 
 
 @pytest.mark.django_db
 def test_admin_nao_poe_conta_de_barbearia_em_grupo(
-    admin_plataforma: User, cliente_ryu: User, client: Client
+    admin_plataforma: User, conta_ryu: User, client: Client
 ) -> None:
     grupo = Group.objects.create(name="equipe")
     client.force_login(admin_plataforma)
     response = client.post(
-        f"/admin/accounts/user/{cliente_ryu.pk}/change/",
+        f"/admin/accounts/user/{conta_ryu.pk}/change/",
         {
-            "tenant": cliente_ryu.tenant_id,
-            "phone": cliente_ryu.phone,
-            "name": cliente_ryu.name,
-            "role": cliente_ryu.role,
+            "tenant": conta_ryu.tenant_id,
+            "phone": conta_ryu.phone,
+            "name": conta_ryu.name,
+            "role": conta_ryu.role,
             "is_active": "on",
             "groups": [grupo.pk],
         },
@@ -376,4 +424,4 @@ def test_admin_nao_poe_conta_de_barbearia_em_grupo(
     )
     assert response.status_code == 200
     assert "não entra em grupo" in response.content.decode()
-    assert cliente_ryu.groups.count() == 0
+    assert conta_ryu.groups.count() == 0

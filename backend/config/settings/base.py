@@ -146,9 +146,18 @@ REST_FRAMEWORK = {
         "rest_framework.renderers.JSONRenderer",
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    # Só as views que declaram throttle_classes usam isto (login). Turnstile e limites do
-    # cadastro entram na v0.2 (#17).
-    "DEFAULT_THROTTLE_RATES": {"auth.login": os.environ.get("AUTH_LOGIN_RATE", "10/min")},
+    # Só as views que declaram throttles usam isto: o login do painel e a criação pública de
+    # reserva (por IP e por telefone, ADR 0005 item 5). Turnstile entra com a tela (#17).
+    "DEFAULT_THROTTLE_RATES": {
+        "auth.login": os.environ.get("AUTH_LOGIN_RATE", "10/min"),
+        "bookings.ip": os.environ.get("BOOKINGS_IP_RATE", "20/min"),
+        "bookings.phone": os.environ.get("BOOKINGS_PHONE_RATE", "5/min"),
+    },
+    # Quantos proxies confiáveis há entre a internet e a api (ADR 0004: proxy TLS, e o
+    # cloudflared na frente dele). Os limites por IP leem `X-Forwarded-For` de trás para a
+    # frente esse número de saltos; 0 (dev, sem proxy) usa `REMOTE_ADDR`. Sem isso, atrás do
+    # proxy todos os clientes dividiriam um IP só, ou um cliente forjaria o próprio.
+    "NUM_PROXIES": int(os.environ.get("NUM_PROXIES", "0")),
 }
 
 SPECTACULAR_SETTINGS = {
@@ -158,7 +167,13 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "ENUM_NAME_OVERRIDES": {
         "HealthStateEnum": "core.views.CHECK_STATES",
+        "BookingStatusEnum": "scheduling.models.BookingStatus.choices",
+        "BookingSourceEnum": "scheduling.models.BookingSource.choices",
     },
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "core.openapi.documentar_retry_after",
+    ],
 }
 
 # Rotas /api/v1/schema e /api/v1/docs. Desligadas em prod salvo pedido explícito.

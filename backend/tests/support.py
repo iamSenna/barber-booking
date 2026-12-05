@@ -4,7 +4,7 @@ from typing import Any
 
 from django.test import Client
 
-from accounts.models import User
+from accounts.models import Role, User
 
 CSRF = "/api/v1/auth/csrf"
 LOGIN = "/api/v1/auth/login"
@@ -14,12 +14,19 @@ SENHA = "corte-e-barba-2026"
 
 
 class Api:
-    """Cliente HTTP de um host, com login real (CSRF + sessão) e o token renovado por chamada."""
+    """Cliente HTTP de um host, com login real (CSRF + sessão) e o token renovado por chamada.
+
+    Cliente de barbearia não tem senha (ADR 0005), então para ele a sessão é forjada
+    (`force_login`): é a sessão de cliente que a v0.3 vai abrir pelo WhatsApp.
+    """
 
     def __init__(self, host: str, user: User | None = None) -> None:
         self.client = Client()
         self.host = host
-        if user is not None:
+        if user is not None and user.tenant_id is not None and user.role == Role.CLIENT:
+            self.client.force_login(user)
+            self.client.get(CSRF, HTTP_HOST=host)
+        elif user is not None:
             self.client.get(CSRF, HTTP_HOST=host)
             resposta = self.client.post(
                 LOGIN,

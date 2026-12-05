@@ -35,7 +35,8 @@ from .selectors import Slot, horarios_livres, reservas_ativas
 
 class ReservaFeita(NamedTuple):
     """Resultado de `criar_reserva`. `repetida` quando o mesmo pedido já tinha sido feito
-    (ADR 0005): a reserva devolvida é a que já existia, e a API só emite um token novo."""
+    (ADR 0005): a reserva devolvida é a que já existia, e a API a responde sem token novo
+    (decisão de 03/12; o reenvio do link fica para o WhatsApp da v0.3)."""
 
     reserva: Booking
     repetida: bool
@@ -76,6 +77,7 @@ def criar_reserva(
 
     with transaction.atomic():
         _travar_agenda(professional.pk)
+        professional, service = _reler_catalogo(professional, service)
         cliente = _cliente_por_telefone(tenant, phone)
         if cliente is not None:
             igual = _reserva_igual(cliente, professional, service, inicio)
@@ -169,6 +171,15 @@ def _travar_agenda(professional_id: int) -> None:
     entram em fila. Fora do tenant corrente a linha não existe e nada é travado; quem chamou
     falha logo depois no próprio objeto."""
     list(Professional.objects.select_for_update().filter(pk=professional_id).values_list("pk"))
+
+
+def _reler_catalogo(professional: Professional, service: Service) -> tuple[Professional, Service]:
+    """Dentro do lock: quem chamou resolveu profissional e serviço antes da transação, e uma
+    edição do catálogo (desativar, mudar a duração) pode ter entrado no meio. A checagem do
+    horário usa o que está no banco agora."""
+    atual_prof: Professional = Professional.objects.select_related("tenant").get(pk=professional.pk)
+    atual_serv: Service = Service.objects.get(pk=service.pk)
+    return atual_prof, atual_serv
 
 
 def _cliente_por_telefone(tenant: Tenant, phone: str) -> User | None:
