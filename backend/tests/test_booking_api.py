@@ -389,6 +389,19 @@ def test_limite_por_telefone_na_criacao(ryu: Tenant, guile: Professional, corte:
     assert outro.status_code == 201
 
 
+def test_limite_por_telefone_vale_para_formulario(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    """Corpo `application/x-www-form-urlencoded` (um `QueryDict`) conta no limite por telefone
+    como o JSON: não dá para escapar do 5/min mudando o formato do pedido."""
+    api = Api(RYU)
+    dados = pedido(guile, corte, start=horario(-120))
+    for _ in range(5):
+        resposta = api.client.post(BOOKINGS, dados, HTTP_HOST=RYU)
+        assert resposta.status_code == 409, resposta.content
+    assert api.client.post(BOOKINGS, dados, HTTP_HOST=RYU).status_code == 429
+
+
 def test_equipe_logada_nao_tem_limite(dono_ryu: User, guile: Professional, corte: Service) -> None:
     dono = Api(RYU, dono_ryu)
     for i in range(6):

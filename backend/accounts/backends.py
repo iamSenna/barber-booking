@@ -40,13 +40,20 @@ class TenantPhoneBackend(ModelBackend):
         try:
             user = User.objects.get(login_key=login_key)
         except User.DoesNotExist:
-            # Mesmo custo de hash para conta inexistente, para não revelar quem existe.
-            User().set_password(password)
+            _mesmo_custo(password)  # conta inexistente: não revelar quem existe
             return None
-        # A senha é conferida antes do papel: mesmo custo para cliente e para equipe.
-        senha_ok = user.check_password(password)
+        # A senha é conferida antes do papel: mesmo custo para cliente e para equipe. Conta sem
+        # senha utilizável (o cliente da ADR 0005) falharia na hora e se revelaria pelo tempo.
+        senha_ok = user.check_password(password) if user.has_usable_password() else False
+        if not user.has_usable_password():
+            _mesmo_custo(password)
         if user.tenant_id is not None and user.role == Role.CLIENT:
             return None
         if senha_ok and self.user_can_authenticate(user):
             return user
         return None
+
+
+def _mesmo_custo(password: str) -> None:
+    """Gasta o mesmo hash de uma conferência real, para a recusa demorar igual."""
+    User().set_password(password)

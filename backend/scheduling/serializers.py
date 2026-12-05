@@ -127,6 +127,15 @@ class BookingRescheduleSerializer(serializers.Serializer[Any]):
     )
 
 
+class RecusaSerializer(serializers.Serializer[None]):
+    """Corpo das recusas da agenda (409) e do token (404): `detail` e um `code` estável
+    (`horario_indisponivel`, `prazo_vencido`, `token_invalido`...), para a SPA decidir sem
+    olhar a mensagem."""
+
+    detail = serializers.CharField()
+    code = serializers.CharField()
+
+
 class BookingCustomerSerializer(serializers.Serializer[Any]):
     phone = serializers.CharField()
     name = serializers.CharField()

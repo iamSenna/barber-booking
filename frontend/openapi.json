@@ -95,7 +95,16 @@
                                 }
                             }
                         },
-                        "description": ""
+                        "description": "",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Segundos até poder tentar de novo.",
+                                "schema": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -214,11 +223,22 @@
                         },
                         "description": ""
                     },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": "Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`)."
+                    },
                     "404": {
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Detail"
+                                    "$ref": "#/components/schemas/Recusa"
                                 }
                             }
                         },
@@ -228,7 +248,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Detail"
+                                    "$ref": "#/components/schemas/Recusa"
                                 }
                             }
                         },
@@ -242,7 +262,16 @@
                                 }
                             }
                         },
-                        "description": ""
+                        "description": "Limite de pedidos atingido; o header `Retry-After` diz em quantos segundos tentar de novo.",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Segundos até poder tentar de novo.",
+                                "schema": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -282,6 +311,16 @@
                         },
                         "description": ""
                     },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
                     "404": {
                         "content": {
                             "application/json": {
@@ -296,7 +335,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Detail"
+                                    "$ref": "#/components/schemas/Recusa"
                                 }
                             }
                         },
@@ -360,6 +399,27 @@
                         },
                         "description": ""
                     },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": "Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`)."
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
                     "404": {
                         "content": {
                             "application/json": {
@@ -374,7 +434,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Detail"
+                                    "$ref": "#/components/schemas/Recusa"
                                 }
                             }
                         },
@@ -417,7 +477,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Detail"
+                                    "$ref": "#/components/schemas/Recusa"
                                 }
                             }
                         },
@@ -460,7 +520,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Detail"
+                                    "$ref": "#/components/schemas/Recusa"
                                 }
                             }
                         },
@@ -470,7 +530,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Detail"
+                                    "$ref": "#/components/schemas/Recusa"
                                 }
                             }
                         },
@@ -529,11 +589,22 @@
                         },
                         "description": ""
                     },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": "Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`)."
+                    },
                     "404": {
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Detail"
+                                    "$ref": "#/components/schemas/Recusa"
                                 }
                             }
                         },
@@ -543,7 +614,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Detail"
+                                    "$ref": "#/components/schemas/Recusa"
                                 }
                             }
                         },
@@ -2121,6 +2192,22 @@
                 "required": [
                     "display_name",
                     "id"
+                ]
+            },
+            "Recusa": {
+                "type": "object",
+                "description": "Corpo das recusas da agenda (409) e do token (404): `detail` e um `code` estável\n(`horario_indisponivel`, `prazo_vencido`, `token_invalido`...), para a SPA decidir sem\nolhar a mensagem.",
+                "properties": {
+                    "detail": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code",
+                    "detail"
                 ]
             },
             "RoleEnum": {

@@ -257,6 +257,26 @@ def test_cliente_de_barbearia_nao_loga_por_senha(cliente_ryu: User, client: Clie
 
 
 @pytest.mark.django_db
+def test_recusa_custa_um_hash_tambem_para_conta_sem_senha(
+    conta_ryu: User, ryu: Tenant, client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conta sem senha utilizável (cliente da ADR 0005) e telefone inexistente gastam o mesmo
+    hash de uma conferência real: pelo tempo da recusa não se descobre quem tem conta."""
+    from accounts import backends
+
+    sem_senha = User.objects.create_user("+5511999990009", None, tenant=ryu, role=Role.CLIENT)
+    custos: list[str] = []
+    monkeypatch.setattr(backends, "_mesmo_custo", lambda password: custos.append(password))
+
+    assert login(client, "ryu.localhost", phone="+5511999990099").status_code == 400
+    assert login(client, "ryu.localhost", phone=sem_senha.phone).status_code == 400
+    assert custos == [SENHA, SENHA]
+    # Conta com senha confere a senha de verdade: o custo é o próprio `check_password`.
+    assert login(client, "ryu.localhost", phone=conta_ryu.phone).status_code == 200
+    assert custos == [SENHA, SENHA]
+
+
+@pytest.mark.django_db
 def test_cliente_nasce_sem_senha_utilizavel(ryu: Tenant) -> None:
     cliente = User.objects.create_user("+5511999990008", None, tenant=ryu, role=Role.CLIENT)
     assert not cliente.has_usable_password()

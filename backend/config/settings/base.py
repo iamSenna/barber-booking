@@ -153,6 +153,11 @@ REST_FRAMEWORK = {
         "bookings.ip": os.environ.get("BOOKINGS_IP_RATE", "20/min"),
         "bookings.phone": os.environ.get("BOOKINGS_PHONE_RATE", "5/min"),
     },
+    # Quantos proxies confiáveis há entre a internet e a api (ADR 0004: proxy TLS, e o
+    # cloudflared na frente dele). Os limites por IP leem `X-Forwarded-For` de trás para a
+    # frente esse número de saltos; 0 (dev, sem proxy) usa `REMOTE_ADDR`. Sem isso, atrás do
+    # proxy todos os clientes dividiriam um IP só, ou um cliente forjaria o próprio.
+    "NUM_PROXIES": int(os.environ.get("NUM_PROXIES", "0")),
 }
 
 SPECTACULAR_SETTINGS = {
@@ -165,6 +170,10 @@ SPECTACULAR_SETTINGS = {
         "BookingStatusEnum": "scheduling.models.BookingStatus.choices",
         "BookingSourceEnum": "scheduling.models.BookingSource.choices",
     },
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "core.openapi.documentar_retry_after",
+    ],
 }
 
 # Rotas /api/v1/schema e /api/v1/docs. Desligadas em prod salvo pedido explícito.

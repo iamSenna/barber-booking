@@ -75,6 +75,7 @@ As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev 
 | `AUTH_LOGIN_RATE` | `10/min` | tentativas de login por IP antes do 429 |
 | `BOOKINGS_IP_RATE` | `20/min` | pedidos de reserva por IP antes do 429 (`POST /api/v1/bookings`, sem sessão de equipe) |
 | `BOOKINGS_PHONE_RATE` | `5/min` | pedidos de reserva por telefone na barbearia antes do 429 |
+| `NUM_PROXIES` | `0` | proxies confiáveis entre a internet e a api (ADR 0004: proxy TLS e cloudflared). Os limites por IP leem `X-Forwarded-For` esse número de saltos de trás para a frente; `0` usa `REMOTE_ADDR`. Em hml/prod precisa bater com a cadeia real, senão todos os clientes dividem o IP do proxy ou um cliente forja o próprio |
 
 ### Settings
 

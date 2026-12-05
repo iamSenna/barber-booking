@@ -669,6 +669,15 @@ export interface components {
             is_active?: boolean;
         };
         /**
+         * @description Corpo das recusas da agenda (409) e do token (404): `detail` e um `code` estável
+         *     (`horario_indisponivel`, `prazo_vencido`, `token_invalido`...), para a SPA decidir sem
+         *     olhar a mensagem.
+         */
+        Recusa: {
+            detail: string;
+            code: string;
+        };
+        /**
          * @description * `client` - cliente
          *     * `professional` - profissional
          *     * `owner` - dono
@@ -813,6 +822,8 @@ export interface operations {
             };
             429: {
                 headers: {
+                    /** @description Segundos até poder tentar de novo. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -905,12 +916,23 @@ export interface operations {
                     "application/json": components["schemas"]["BookingWithToken"];
                 };
             };
+            /** @description Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Detail"];
+                    "application/json": components["schemas"]["Recusa"];
                 };
             };
             409: {
@@ -918,11 +940,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Detail"];
+                    "application/json": components["schemas"]["Recusa"];
                 };
             };
+            /** @description Limite de pedidos atingido; o header `Retry-After` diz em quantos segundos tentar de novo. */
             429: {
                 headers: {
+                    /** @description Segundos até poder tentar de novo. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -950,6 +975,14 @@ export interface operations {
                     "application/json": components["schemas"]["Booking"];
                 };
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detail"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -963,7 +996,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Detail"];
+                    "application/json": components["schemas"]["Recusa"];
                 };
             };
         };
@@ -993,6 +1026,25 @@ export interface operations {
                     "application/json": components["schemas"]["BookingWithToken"];
                 };
             };
+            /** @description Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detail"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1006,7 +1058,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Detail"];
+                    "application/json": components["schemas"]["Recusa"];
                 };
             };
         };
@@ -1036,7 +1088,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Detail"];
+                    "application/json": components["schemas"]["Recusa"];
                 };
             };
         };
@@ -1066,7 +1118,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Detail"];
+                    "application/json": components["schemas"]["Recusa"];
                 };
             };
             409: {
@@ -1074,7 +1126,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Detail"];
+                    "application/json": components["schemas"]["Recusa"];
                 };
             };
         };
@@ -1105,12 +1157,23 @@ export interface operations {
                     "application/json": components["schemas"]["BookingWithToken"];
                 };
             };
+            /** @description Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Detail"];
+                    "application/json": components["schemas"]["Recusa"];
                 };
             };
             409: {
@@ -1118,7 +1181,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Detail"];
+                    "application/json": components["schemas"]["Recusa"];
                 };
             };
         };

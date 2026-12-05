@@ -10,7 +10,13 @@ from datetime import date
 from typing import Any, NoReturn
 
 from django.db.models import QuerySet
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
@@ -36,6 +42,7 @@ from .serializers import (
     BookingRescheduleSerializer,
     BookingSerializer,
     BookingWithTokenSerializer,
+    RecusaSerializer,
     SlotsSerializer,
 )
 from .services import cancelar_reserva, criar_reserva, remarcar_reserva
@@ -276,7 +283,21 @@ class BookingPhoneThrottle(_ThrottleDeReserva):
         return self.cache_format % {"scope": self.scope, "ident": f"{tenant.pk}:{phone.strip()}"}
 
 
-RESPOSTAS_DE_RECUSA = {404: DetailSerializer, 409: DetailSerializer}
+MAL_FORMADO = OpenApiResponse(
+    response=OpenApiTypes.OBJECT,
+    description="Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`).",
+)
+LIMITE = OpenApiResponse(
+    response=DetailSerializer,
+    description=(
+        "Limite de pedidos atingido; o header `Retry-After` diz em quantos segundos tentar de novo."
+    ),
+)
+# Pela sessão: 404 é "não existe para você" (reserva de outra agenda, host da plataforma), sem
+# `code` garantido; 409 é sempre a agenda recusando, com `code`.
+RESPOSTAS_DE_RECUSA = {403: DetailSerializer, 404: DetailSerializer, 409: RecusaSerializer}
+# Pelo token: o 404 também tem `code` (`token_invalido`, `platform_host`).
+RESPOSTAS_PELO_TOKEN = {404: RecusaSerializer, 409: RecusaSerializer}
 TOKEN_PARAM = OpenApiParameter(
     "token", str, OpenApiParameter.PATH, description='Token do link "meu horário" da reserva.'
 )
@@ -295,9 +316,10 @@ TOKEN_PARAM = OpenApiParameter(
         responses={
             201: BookingWithTokenSerializer,
             200: BookingWithTokenSerializer,
-            404: DetailSerializer,
-            409: DetailSerializer,
-            429: DetailSerializer,
+            400: MAL_FORMADO,
+            404: RecusaSerializer,
+            409: RecusaSerializer,
+            429: LIMITE,
         },
         auth=[],
     ),
@@ -310,12 +332,12 @@ TOKEN_PARAM = OpenApiParameter(
         summary="Remarcar (dono: qualquer; profissional: da própria agenda)",
         description="Cancela esta reserva e cria outra no novo horário; devolve a nova.",
         request=BookingRescheduleSerializer,
-        responses={201: BookingWithTokenSerializer, **RESPOSTAS_DE_RECUSA},
+        responses={201: BookingWithTokenSerializer, 400: MAL_FORMADO, **RESPOSTAS_DE_RECUSA},
     ),
     by_token=extend_schema(
         summary="Minha reserva (pelo token)",
         parameters=[TOKEN_PARAM],
-        responses={200: BookingSerializer, 404: DetailSerializer},
+        responses={200: BookingSerializer, 404: RecusaSerializer},
         auth=[],
     ),
     cancel_by_token=extend_schema(
@@ -323,7 +345,7 @@ TOKEN_PARAM = OpenApiParameter(
         description="Até `booking_cancel_min_hours` antes do início; depois, 409 `prazo_vencido`.",
         parameters=[TOKEN_PARAM],
         request=None,
-        responses={200: BookingSerializer, **RESPOSTAS_DE_RECUSA},
+        responses={200: BookingSerializer, **RESPOSTAS_PELO_TOKEN},
         auth=[],
     ),
     reschedule_by_token=extend_schema(
@@ -334,7 +356,7 @@ TOKEN_PARAM = OpenApiParameter(
         ),
         parameters=[TOKEN_PARAM],
         request=BookingRescheduleSerializer,
-        responses={201: BookingWithTokenSerializer, **RESPOSTAS_DE_RECUSA},
+        responses={201: BookingWithTokenSerializer, 400: MAL_FORMADO, **RESPOSTAS_PELO_TOKEN},
         auth=[],
     ),
 )

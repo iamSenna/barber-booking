@@ -288,6 +288,23 @@ def test_servico_nao_atendido(ryu: Tenant, guile: Professional, corte: Service) 
     assert not Booking.objects.exists()
 
 
+def test_catalogo_e_relido_dentro_do_lock(ryu: Tenant, guile: Professional, corte: Service) -> None:
+    """A API resolve profissional e serviço antes da transação; uma edição do catálogo que
+    entra no meio (desativar, mudar a duração) vale para a reserva, não o objeto velho."""
+    Service.objects.filter(pk=corte.pk).update(is_active=False)
+    assert corte.is_active  # o objeto em memória ficou para trás
+    with pytest.raises(ServicoNaoAtendido):
+        reservar(guile, corte)
+
+    Service.objects.filter(pk=corte.pk).update(is_active=True, duration_minutes=60)
+    reserva = reservar(guile, corte)
+    assert reserva.slot == faixa("12:00", "13:00")
+
+    Professional.objects.filter(pk=guile.pk).update(is_active=False)
+    with pytest.raises(ServicoNaoAtendido):
+        reservar(guile, corte, inicio="13:00")
+
+
 def test_profissional_ou_servico_de_outra_barbearia_nao_entra(
     ryu: Tenant, guile: Professional, corte: Service
 ) -> None:
