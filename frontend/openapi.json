@@ -177,7 +177,7 @@
         "/api/v1/bookings": {
             "post": {
                 "operationId": "bookings_create",
-                "description": "Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link \"meu horário\". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 com a reserva já feita e `token` nulo. Limites por IP e por telefone (429).",
+                "description": "Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link \"meu horário\". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429).",
                 "summary": "Reservar (público)",
                 "tags": [
                     "bookings"
@@ -217,7 +217,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/BookingWithToken"
+                                    "$ref": "#/components/schemas/BookingRepetida"
                                 }
                             }
                         },
@@ -1779,15 +1779,6 @@
                     "id": {
                         "type": "integer"
                     },
-                    "professional": {
-                        "type": "integer"
-                    },
-                    "service": {
-                        "type": "integer"
-                    },
-                    "customer": {
-                        "$ref": "#/components/schemas/BookingCustomer"
-                    },
                     "start": {
                         "type": "string",
                         "format": "date-time",
@@ -1800,6 +1791,15 @@
                     },
                     "timezone": {
                         "type": "string"
+                    },
+                    "professional": {
+                        "type": "integer"
+                    },
+                    "service": {
+                        "type": "integer"
+                    },
+                    "customer": {
+                        "$ref": "#/components/schemas/BookingCustomer"
                     },
                     "status": {
                         "$ref": "#/components/schemas/BookingStatusEnum"
@@ -1872,6 +1872,40 @@
                     "phone"
                 ]
             },
+            "BookingRepetida": {
+                "type": "object",
+                "description": "200 de `POST /bookings` quando o pedido repete uma reserva ainda ativa: só `id`, o\nhorário e `token` nulo (decisão de 05/12).\n\nSem `customer` nem token novo: repetir telefone, profissional, serviço e horário não prova\nque quem pede é o cliente, então a resposta não devolve o nome gravado nem outro link; o\nlink já foi entregue na primeira resposta (o reenvio fica para o WhatsApp da v0.3).",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "start": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "token": {
+                        "type": "string",
+                        "nullable": true,
+                        "readOnly": true
+                    }
+                },
+                "required": [
+                    "end",
+                    "id",
+                    "start",
+                    "timezone",
+                    "token"
+                ]
+            },
             "BookingReschedule": {
                 "type": "object",
                 "description": "Novo início para remarcar (`POST .../reschedule`).",
@@ -1908,19 +1942,10 @@
             },
             "BookingWithToken": {
                 "type": "object",
-                "description": "Resposta de criar e remarcar: a reserva mais o token do link \"meu horário\" (ADR 0005).\n\n`token` é nulo quando o pedido repetia uma reserva já feita: o link já foi entregue na\nprimeira resposta, e um pedido público não prova que controla o telefone para ganhar outro.",
+                "description": "Resposta de criar e remarcar: a reserva mais o token do link \"meu horário\" (ADR 0005),\nque a view passa em `context[\"token\"]`.",
                 "properties": {
                     "id": {
                         "type": "integer"
-                    },
-                    "professional": {
-                        "type": "integer"
-                    },
-                    "service": {
-                        "type": "integer"
-                    },
-                    "customer": {
-                        "$ref": "#/components/schemas/BookingCustomer"
                     },
                     "start": {
                         "type": "string",
@@ -1935,6 +1960,15 @@
                     "timezone": {
                         "type": "string"
                     },
+                    "professional": {
+                        "type": "integer"
+                    },
+                    "service": {
+                        "type": "integer"
+                    },
+                    "customer": {
+                        "$ref": "#/components/schemas/BookingCustomer"
+                    },
                     "status": {
                         "$ref": "#/components/schemas/BookingStatusEnum"
                     },
@@ -1943,7 +1977,7 @@
                     },
                     "token": {
                         "type": "string",
-                        "nullable": true
+                        "readOnly": true
                     }
                 },
                 "required": [

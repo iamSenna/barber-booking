@@ -141,19 +141,13 @@ class BookingCustomerSerializer(serializers.Serializer[Any]):
     name = serializers.CharField()
 
 
-class BookingSerializer(serializers.Serializer[Booking]):
-    """Uma reserva como a API a mostra: horário no fuso da barbearia, ids de profissional e
-    serviço (o front já tem o catálogo) e o cliente."""
+class HorarioDaReservaSerializer(serializers.Serializer[Booking]):
+    """`id` e o horário da reserva no fuso da barbearia: a parte que qualquer resposta mostra."""
 
     id = serializers.IntegerField()
-    professional = serializers.IntegerField(source="professional_id")
-    service = serializers.IntegerField(source="service_id")
-    customer = BookingCustomerSerializer()
     start = serializers.SerializerMethodField()
     end = serializers.SerializerMethodField()
     timezone = serializers.CharField(source="tenant.timezone")
-    status = serializers.ChoiceField(choices=BookingStatus.choices)
-    source = serializers.ChoiceField(choices=BookingSource.choices)  # type: ignore[assignment]
 
     @extend_schema_field(OpenApiTypes.DATETIME)
     def get_start(self, reserva: Booking) -> str:
@@ -166,11 +160,40 @@ class BookingSerializer(serializers.Serializer[Booking]):
         return fim.astimezone(reserva.tenant.tzinfo).isoformat()
 
 
-class BookingWithTokenSerializer(BookingSerializer):
-    """Resposta de criar e remarcar: a reserva mais o token do link "meu horário" (ADR 0005).
+class BookingSerializer(HorarioDaReservaSerializer):
+    """Uma reserva como a API a mostra: horário no fuso da barbearia, ids de profissional e
+    serviço (o front já tem o catálogo) e o cliente."""
 
-    `token` é nulo quando o pedido repetia uma reserva já feita: o link já foi entregue na
-    primeira resposta, e um pedido público não prova que controla o telefone para ganhar outro.
+    professional = serializers.IntegerField(source="professional_id")
+    service = serializers.IntegerField(source="service_id")
+    customer = BookingCustomerSerializer()
+    status = serializers.ChoiceField(choices=BookingStatus.choices)
+    source = serializers.ChoiceField(choices=BookingSource.choices)  # type: ignore[assignment]
+
+
+class BookingWithTokenSerializer(BookingSerializer):
+    """Resposta de criar e remarcar: a reserva mais o token do link "meu horário" (ADR 0005),
+    que a view passa em `context["token"]`."""
+
+    token = serializers.SerializerMethodField()
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_token(self, reserva: Booking) -> str:
+        token: str = self.context["token"]
+        return token
+
+
+class BookingRepetidaSerializer(HorarioDaReservaSerializer):
+    """200 de `POST /bookings` quando o pedido repete uma reserva ainda ativa: só `id`, o
+    horário e `token` nulo (decisão de 05/12).
+
+    Sem `customer` nem token novo: repetir telefone, profissional, serviço e horário não prova
+    que quem pede é o cliente, então a resposta não devolve o nome gravado nem outro link; o
+    link já foi entregue na primeira resposta (o reenvio fica para o WhatsApp da v0.3).
     """
 
-    token = serializers.CharField(allow_null=True)
+    token = serializers.SerializerMethodField()
+
+    @extend_schema_field({"type": "string", "nullable": True})
+    def get_token(self, reserva: Booking) -> None:
+        return None

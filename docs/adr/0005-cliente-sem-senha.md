@@ -36,7 +36,9 @@ entram no painel todo dia e mexem na agenda dos outros.
    repetir o mesmo pedido (mesmo telefone, profissional, serviço e horário, reserva ainda ativa)
    devolve a reserva já feita (200) em vez de "horário indisponível", **sem** um token novo
    (decisão de 03/12/2026, na #16): um pedido público não prova que controla o telefone, então
-   não ganha outro link; quem perdeu o link recebe de novo pelo WhatsApp na v0.3.
+   não ganha outro link; quem perdeu o link recebe de novo pelo WhatsApp na v0.3. Pelo mesmo
+   motivo esse 200 traz só `id`, horário e `token` nulo, sem `customer` (decisão de 05/12/2026,
+   revisão do PR #32): repetir o pedido não dá direito ao nome gravado na primeira vez.
 4. **"Meu horário" por link assinado na v0.2.** A resposta da reserva traz um token assinado
    (`django.core.signing`, com `booking_id` e `tenant_id`, válido até o fim do horário) e a tela
    de confirmação mostra o link `/r/<token>`, que o cliente guarda ou recebe pelo WhatsApp do
@@ -47,7 +49,10 @@ entram no painel todo dia e mexem na agenda dos outros.
    assinado continua valendo como atalho.
 5. **Sem senha, a proteção contra abuso vai para a criação da reserva:** Turnstile e rate
    limit por IP e por telefone em `POST /api/v1/bookings` (já previstos na #17 para o cadastro;
-   passam a ser obrigatórios ali). `AUTH_LOGIN_RATE` segue só para o painel.
+   passam a ser obrigatórios ali). `AUTH_LOGIN_RATE` segue só para o painel. O contador é um
+   `INCR` por janela fixa no Redis (atômico); com o Redis fora do ar o limite deixa passar e
+   registra aviso, porque o lock e a constraint do banco já impedem duplicidade e um 503
+   pararia a barbearia inteira por causa do cache (decisão de 05/12/2026, revisão do PR #32).
 6. **A rota `/` da SPA deixa de ser login.** Ela vira o fluxo de agendamento (#17); a tela de
    login por senha fica em `/painel`. Virar profissional ou dono é o dono definir papel e senha
    pelo painel ou pelo admin; a regra "User não vira cliente enquanto estiver ligado a

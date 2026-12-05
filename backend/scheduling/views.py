@@ -6,6 +6,7 @@ sessão, e do cliente pelo token assinado da própria reserva (ADR 0005). Nenhum
 `Booking`: tudo passa por `scheduling.services`.
 """
 
+import logging
 from datetime import date
 from typing import Any, NoReturn
 
@@ -17,6 +18,7 @@ from drf_spectacular.utils import (
     extend_schema,
     extend_schema_view,
 )
+from redis.exceptions import RedisError
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
@@ -39,6 +41,7 @@ from .serializers import (
     AvailabilityExceptionSerializer,
     AvailabilitySerializer,
     BookingCreateSerializer,
+    BookingRepetidaSerializer,
     BookingRescheduleSerializer,
     BookingSerializer,
     BookingWithTokenSerializer,
@@ -47,6 +50,8 @@ from .serializers import (
 )
 from .services import cancelar_reserva, criar_reserva, remarcar_reserva
 from .tokens import TokenInvalido, reserva_do_token, token_da_reserva
+
+logger = logging.getLogger(__name__)
 
 PROFESSIONAL_PARAM = OpenApiParameter(
     "professional", int, description="Só a agenda deste profissional."
@@ -255,12 +260,49 @@ def _equipe(request: Request) -> bool:
 
 class _ThrottleDeReserva(SimpleRateThrottle):
     """Limites da criação pública de reserva (ADR 0005, item 5). Dono e profissional logados
-    (painel) ficam fora: o limite é para quem não provou nada ainda."""
+    (painel) ficam fora: o limite é para quem não provou nada ainda.
+
+    Conta por janela fixa com `INCR` no Redis (`cache.add` + `cache.incr`), que é atômico:
+    pedidos simultâneos na borda do limite não passam dele, como passariam com o ler-e-gravar
+    da lista de carimbos do `SimpleRateThrottle`. A chave leva o número da janela, então o
+    `Retry-After` é o que falta para a janela virar, sem ler TTL.
+
+    Com o Redis fora do ar o limite deixa passar e registra um aviso (decisão de 05/12): a
+    reserva continua, porque o lock do profissional e a constraint do banco já impedem a
+    duplicidade; recusar com 503 pararia toda a barbearia por causa do cache.
+    """
+
+    num_requests: int  # os dois vêm do `parse_rate` no `__init__` (os stubs não os declaram)
+    duration: int
+    espera: float = 0.0
 
     def allow_request(self, request: Request, view: APIView) -> bool:
-        if _equipe(request):
+        if _equipe(request) or self.rate is None:
             return True
-        return bool(super().allow_request(request, view))
+        chave = self.get_cache_key(request, view)
+        if chave is None:
+            return True
+        janela, decorrido = divmod(self.timer(), self.duration)
+        self.espera = self.duration - decorrido
+        try:
+            contagem = self._contar(f"{chave}:{int(janela)}")
+        except RedisError:
+            logger.warning("limite %s sem Redis: pedido liberado sem contar", self.scope)
+            return True
+        return contagem <= self.num_requests
+
+    def _contar(self, chave: str) -> int:
+        """`INCR` da janela atual, criando a chave com validade quando ainda não existe."""
+        validade = int(self.duration) + 1
+        self.cache.add(chave, 0, timeout=validade)
+        try:
+            return int(self.cache.incr(chave))
+        except ValueError:  # a chave expirou entre o `add` e o `incr` (janela virando)
+            self.cache.add(chave, 0, timeout=validade)
+            return int(self.cache.incr(chave))
+
+    def wait(self) -> float:
+        return self.espera
 
 
 class BookingIpThrottle(_ThrottleDeReserva):
@@ -310,12 +352,13 @@ TOKEN_PARAM = OpenApiParameter(
             "Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, "
             'ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido '
             "(telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde "
-            "200 com a reserva já feita e `token` nulo. Limites por IP e por telefone (429)."
+            "200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP "
+            "e por telefone (429)."
         ),
         request=BookingCreateSerializer,
         responses={
             201: BookingWithTokenSerializer,
-            200: BookingWithTokenSerializer,
+            200: BookingRepetidaSerializer,
             400: MAL_FORMADO,
             404: RecusaSerializer,
             409: RecusaSerializer,
@@ -417,7 +460,9 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         except ReservaRecusada as erro:
             _recusar(erro)
         if feita.repetida:
-            return self._com_token(feita.reserva, None, status.HTTP_200_OK)
+            # Sem `customer` nem token: repetir o pedido não prova ser o cliente (decisão de 05/12).
+            corpo = BookingRepetidaSerializer(self._reler(feita.reserva)).data
+            return Response(corpo, status=status.HTTP_200_OK)
         return self._com_token(feita.reserva, token_da_reserva(feita.reserva))
 
     @action(detail=True, methods=["post"])
@@ -479,10 +524,7 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
     def _reserva(self, reserva: Booking) -> Response:
         return Response(BookingSerializer(self._reler(reserva)).data)
 
-    def _com_token(
-        self, reserva: Booking, token: str | None, status_code: int = status.HTTP_201_CREATED
-    ) -> Response:
-        """Formato de criar e remarcar: a reserva mais o `token` (nulo no pedido repetido)."""
-        corpo = BookingWithTokenSerializer(self._reler(reserva)).data
-        corpo["token"] = token
-        return Response(corpo, status=status_code)
+    def _com_token(self, reserva: Booking, token: str) -> Response:
+        """Formato de criar e remarcar: a reserva mais o `token`."""
+        corpo = BookingWithTokenSerializer(self._reler(reserva), context={"token": token}).data
+        return Response(corpo, status=status.HTTP_201_CREATED)

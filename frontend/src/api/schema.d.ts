@@ -89,7 +89,7 @@ export interface paths {
         put?: never;
         /**
          * Reservar (público)
-         * @description Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 com a reserva já feita e `token` nulo. Limites por IP e por telefone (429).
+         * @description Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429).
          */
         post: operations["bookings_create"];
         delete?: never;
@@ -477,14 +477,14 @@ export interface components {
          */
         Booking: {
             id: number;
-            professional: number;
-            service: number;
-            customer: components["schemas"]["BookingCustomer"];
             /** Format: date-time */
             readonly start: string;
             /** Format: date-time */
             readonly end: string;
             timezone: string;
+            professional: number;
+            service: number;
+            customer: components["schemas"]["BookingCustomer"];
             status: components["schemas"]["BookingStatusEnum"];
             source: components["schemas"]["BookingSourceEnum"];
         };
@@ -516,6 +516,23 @@ export interface components {
             phone: string;
             name: string;
         };
+        /**
+         * @description 200 de `POST /bookings` quando o pedido repete uma reserva ainda ativa: só `id`, o
+         *     horário e `token` nulo (decisão de 05/12).
+         *
+         *     Sem `customer` nem token novo: repetir telefone, profissional, serviço e horário não prova
+         *     que quem pede é o cliente, então a resposta não devolve o nome gravado nem outro link; o
+         *     link já foi entregue na primeira resposta (o reenvio fica para o WhatsApp da v0.3).
+         */
+        BookingRepetida: {
+            id: number;
+            /** Format: date-time */
+            readonly start: string;
+            /** Format: date-time */
+            readonly end: string;
+            timezone: string;
+            readonly token: string | null;
+        };
         /** @description Novo início para remarcar (`POST .../reschedule`). */
         BookingReschedule: {
             /**
@@ -541,24 +558,22 @@ export interface components {
          */
         BookingStatusEnum: "confirmed" | "pending_payment" | "cancelled" | "done" | "no_show";
         /**
-         * @description Resposta de criar e remarcar: a reserva mais o token do link "meu horário" (ADR 0005).
-         *
-         *     `token` é nulo quando o pedido repetia uma reserva já feita: o link já foi entregue na
-         *     primeira resposta, e um pedido público não prova que controla o telefone para ganhar outro.
+         * @description Resposta de criar e remarcar: a reserva mais o token do link "meu horário" (ADR 0005),
+         *     que a view passa em `context["token"]`.
          */
         BookingWithToken: {
             id: number;
-            professional: number;
-            service: number;
-            customer: components["schemas"]["BookingCustomer"];
             /** Format: date-time */
             readonly start: string;
             /** Format: date-time */
             readonly end: string;
             timezone: string;
+            professional: number;
+            service: number;
+            customer: components["schemas"]["BookingCustomer"];
             status: components["schemas"]["BookingStatusEnum"];
             source: components["schemas"]["BookingSourceEnum"];
-            token: string | null;
+            readonly token: string;
         };
         /**
          * @description Corpo padrão das respostas só com mensagem (`{"detail": "..."}`).
@@ -905,7 +920,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookingWithToken"];
+                    "application/json": components["schemas"]["BookingRepetida"];
                 };
             };
             201: {

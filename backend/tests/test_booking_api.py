@@ -3,7 +3,9 @@ horário" (ADR 0005); cancelar e remarcar são do dono e do profissional pela se
 cliente pelo token da própria reserva. Limites por IP e por telefone na criação."""
 
 import inspect
+import logging
 import re
+import time as time_module
 from datetime import datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -11,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.core import signing
 from django.core.cache import cache
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from accounts.models import Role, User
 from catalog.models import Professional, Service
@@ -155,9 +158,15 @@ def test_pedido_repetido_devolve_a_mesma_reserva_sem_token(
     repetida = api.post(BOOKINGS, pedido(guile, corte, name="Outro nome"))
 
     assert repetida.status_code == 200, repetida.content
-    assert repetida.json()["id"] == primeira["id"]
-    assert repetida.json()["token"] is None
-    assert repetida.json()["customer"]["name"] == "Chun-Li"
+    # Só o que o pedido já trazia (id e horário) e o token nulo: repetir o pedido não prova
+    # ser o cliente, então nem o nome gravado nem outro link saem (decisão de 05/12).
+    assert repetida.json() == {
+        "id": primeira["id"],
+        "start": primeira["start"],
+        "end": primeira["end"],
+        "timezone": "America/Sao_Paulo",
+        "token": None,
+    }
     with tenant_context(ryu):
         assert Booking.objects.count() == 1
 
@@ -406,6 +415,49 @@ def test_equipe_logada_nao_tem_limite(dono_ryu: User, guile: Professional, corte
     dono = Api(RYU, dono_ryu)
     for i in range(6):
         reservar(dono, guile, corte, start=horario(30 * i))
+
+
+def test_limite_conta_com_incr_atomico(ryu: Tenant, guile: Professional, corte: Service) -> None:
+    """A chave da janela guarda um inteiro incrementado (`INCR`), não a lista de carimbos do
+    `SimpleRateThrottle`: pedidos simultâneos não leem a mesma contagem velha."""
+    api = Api(RYU)
+    antes = int(time_module.time() // 60)
+    for _ in range(3):
+        api.post(BOOKINGS, pedido(guile, corte, start=horario(-120)))
+    # A janela (minuto) pode virar durante o teste: aceita a de antes ou a de depois.
+    janelas = {antes, int(time_module.time() // 60)}
+    contagens = {j: cache.get(f"throttle_bookings.phone_{ryu.pk}:{TELEFONE}:{j}") for j in janelas}
+    assert sum(c or 0 for c in contagens.values()) == 3 and all(
+        isinstance(c, int) for c in contagens.values() if c is not None
+    )
+    chave = next(
+        f"throttle_bookings.phone_{ryu.pk}:{TELEFONE}:{j}" for j, c in contagens.items() if c
+    )
+    redis = cache._cache.get_client(chave)  # type: ignore[attr-defined]
+    assert 0 < redis.ttl(cache.make_key(chave)) <= 61
+
+
+class _RedisFora:
+    def add(self, *args: Any, **kwargs: Any) -> bool:
+        raise RedisConnectionError("fora do ar")
+
+    incr = add
+
+
+def test_sem_redis_o_limite_deixa_passar_e_avisa(
+    ryu: Tenant,
+    guile: Professional,
+    corte: Service,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Redis fora: a reserva continua (o banco já impede duplicidade) e fica um aviso no log
+    (decisão de 05/12), em vez de 500 ou 503 para todo mundo."""
+    monkeypatch.setattr(views._ThrottleDeReserva, "cache", _RedisFora())
+    with caplog.at_level(logging.WARNING, logger="scheduling.views"):
+        resposta = Api(RYU).post(BOOKINGS, pedido(guile, corte))
+    assert resposta.status_code == 201, resposta.content
+    assert "sem Redis" in caplog.text
 
 
 # --- "pronto quando" -------------------------------------------------------------------------
