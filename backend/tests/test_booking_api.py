@@ -1,0 +1,406 @@
+"""Issue #16, parte B: a API da reserva. Criar é público e devolve o token do link "meu
+horário" (ADR 0005); cancelar e remarcar são do dono e do profissional pela sessão, e do
+cliente pelo token da própria reserva. Limites por IP e por telefone na criação."""
+
+import inspect
+import re
+from datetime import datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.core import signing
+from django.core.cache import cache
+
+from accounts.models import Role, User
+from catalog.models import Professional, Service
+from scheduling import views
+from scheduling.models import Availability, Booking, BookingStatus
+from scheduling.tokens import SALT
+from tenants import tenant_context
+from tenants.models import Tenant
+from tests.support import KEN, RYU, SENHA, Api
+
+BOOKINGS = "/api/v1/bookings"
+SP = ZoneInfo("America/Sao_Paulo")
+TELEFONE = "+5511999990003"
+
+
+@pytest.fixture(autouse=True)
+def _limpa_throttle() -> None:
+    cache.clear()
+
+
+@pytest.fixture
+def ryu(db: None) -> Tenant:
+    return Tenant.objects.create(slug="ryu", name="Barbearia do Ryu")
+
+
+@pytest.fixture
+def ken(db: None) -> Tenant:
+    return Tenant.objects.create(slug="ken", name="Ken Cortes")
+
+
+@pytest.fixture
+def dono_ryu(ryu: Tenant) -> User:
+    return User.objects.create_user(
+        "+5511999990001", SENHA, tenant=ryu, role=Role.OWNER, name="Ryu"
+    )
+
+
+@pytest.fixture
+def barbeiro_ryu(ryu: Tenant) -> User:
+    return User.objects.create_user(
+        "+5511999990002", SENHA, tenant=ryu, role=Role.PROFESSIONAL, name="Guile"
+    )
+
+
+@pytest.fixture
+def cliente_ryu(ryu: Tenant) -> User:
+    return User.objects.create_user(TELEFONE, None, tenant=ryu, name="Chun-Li")
+
+
+@pytest.fixture
+def guile(ryu: Tenant, barbeiro_ryu: User) -> Professional:
+    with tenant_context(ryu):
+        profissional: Professional = Professional.objects.create(
+            display_name="Guile", user=barbeiro_ryu
+        )
+        # Segunda, 9h às 12h local.
+        Availability.objects.create(
+            professional=profissional, weekday=0, start=time(9), end=time(12)
+        )
+        return profissional
+
+
+@pytest.fixture
+def zangief(ryu: Tenant) -> Professional:
+    with tenant_context(ryu):
+        profissional: Professional = Professional.objects.create(display_name="Zangief")
+        Availability.objects.create(
+            professional=profissional, weekday=0, start=time(9), end=time(12)
+        )
+        return profissional
+
+
+@pytest.fixture
+def corte(ryu: Tenant) -> Service:
+    with tenant_context(ryu):
+        servico: Service = Service.objects.create(name="Corte", duration_minutes=30, price="35.00")
+        return servico
+
+
+def proxima_segunda() -> datetime:
+    """9h local da próxima segunda: pelo menos 1 dia à frente e dentro dos 30 dias."""
+    hoje = datetime.now(tz=SP).date()
+    dias = (7 - hoje.weekday()) % 7 or 7
+    return datetime.combine(hoje + timedelta(days=dias), time(9), tzinfo=SP)
+
+
+def horario(minutos: int = 0) -> str:
+    return (proxima_segunda() + timedelta(minutes=minutos)).isoformat()
+
+
+def pedido(professional: Professional, service: Service, **extra: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "professional": professional.pk,
+        "service": service.pk,
+        "start": horario(),
+        "phone": TELEFONE,
+        "name": "Chun-Li",
+    }
+    return {**base, **extra}
+
+
+def reservar(api: Api, professional: Professional, service: Service, **extra: Any) -> Any:
+    resposta = api.post(BOOKINGS, pedido(professional, service, **extra))
+    assert resposta.status_code == 201, resposta.content
+    return resposta.json()
+
+
+def por_token(token: str, acao: str = "") -> str:
+    return f"{BOOKINGS}/r/{token}{acao}"
+
+
+# --- criar (público) -------------------------------------------------------------------------
+
+
+def test_cliente_reserva_sem_conta_e_recebe_o_token(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    resposta = Api(RYU).post(BOOKINGS, pedido(guile, corte))
+
+    assert resposta.status_code == 201, resposta.content
+    corpo = resposta.json()
+    assert corpo["professional"] == guile.pk and corpo["service"] == corte.pk
+    assert corpo["customer"] == {"phone": TELEFONE, "name": "Chun-Li"}
+    assert corpo["start"] == horario() and corpo["end"] == horario(30)
+    assert corpo["timezone"] == "America/Sao_Paulo"
+    assert corpo["status"] == "confirmed" and corpo["source"] == "link"
+    assert isinstance(corpo["token"], str) and corpo["token"]
+    # A conta nasceu sem senha e a resposta não abriu sessão.
+    cliente = User.objects.get(tenant=ryu, phone=TELEFONE)
+    assert cliente.role == Role.CLIENT and not cliente.has_usable_password()
+    assert "sessionid" not in resposta.cookies
+    with tenant_context(ryu):
+        assert Booking.objects.get(pk=corpo["id"]).customer == cliente
+
+
+def test_pedido_repetido_devolve_a_mesma_reserva_sem_token(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    api = Api(RYU)
+    primeira = reservar(api, guile, corte)
+
+    repetida = api.post(BOOKINGS, pedido(guile, corte, name="Outro nome"))
+
+    assert repetida.status_code == 200, repetida.content
+    assert repetida.json()["id"] == primeira["id"]
+    assert repetida.json()["token"] is None
+    assert repetida.json()["customer"]["name"] == "Chun-Li"
+    with tenant_context(ryu):
+        assert Booking.objects.count() == 1
+
+
+def test_recusas_da_agenda_sao_409_com_codigo(
+    ryu: Tenant, guile: Professional, zangief: Professional, corte: Service, barbeiro_ryu: User
+) -> None:
+    api = Api(RYU)
+    reservar(api, guile, corte)
+
+    casos = {
+        "horario_indisponivel": pedido(guile, corte, phone="+5511999990004"),
+        "horario_fora_da_agenda": pedido(guile, corte, start=horario(-60)),
+        "telefone_de_equipe": pedido(guile, corte, phone=barbeiro_ryu.phone, start=horario(60)),
+    }
+    for codigo, dados in casos.items():
+        resposta = api.post(BOOKINGS, dados)
+        assert resposta.status_code == 409, (codigo, resposta.content)
+        assert resposta.json()["code"] == codigo
+        assert resposta.json()["detail"]
+
+    with tenant_context(ryu):
+        corte.professionals.add(zangief)
+    nao_atendido = api.post(BOOKINGS, pedido(guile, corte, start=horario(60)))
+    assert nao_atendido.status_code == 409
+    assert nao_atendido.json()["code"] == "servico_nao_atendido"
+
+
+def test_pedido_mal_formado_e_400(
+    ryu: Tenant, ken: Tenant, guile: Professional, corte: Service
+) -> None:
+    api = Api(RYU)
+    with tenant_context(ken):
+        dhalsim = Professional.objects.create(display_name="Dhalsim")
+
+    telefone = api.post(BOOKINGS, pedido(guile, corte, phone="11999990003"))
+    assert telefone.status_code == 400 and "phone" in telefone.json()
+
+    de_outra = api.post(BOOKINGS, pedido(dhalsim, corte))
+    assert de_outra.status_code == 400 and "professional" in de_outra.json()
+
+    sem_fuso = api.post(BOOKINGS, pedido(guile, corte, start=horario()[:-6]))
+    assert sem_fuso.status_code == 400 and "start" in sem_fuso.json()
+
+    with tenant_context(ryu):
+        assert Booking.objects.count() == 0
+
+
+def test_host_da_plataforma_nao_tem_reserva(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    resposta = Api("localhost").post(BOOKINGS, pedido(guile, corte))
+    assert resposta.status_code == 404
+    assert resposta.json()["code"] == "platform_host"
+
+
+def test_dono_reserva_pelo_painel(dono_ryu: User, guile: Professional, corte: Service) -> None:
+    corpo = reservar(Api(RYU, dono_ryu), guile, corte)
+    assert corpo["source"] == "painel"
+    assert corpo["token"]
+
+
+# --- pelo token (cliente) --------------------------------------------------------------------
+
+
+def test_token_le_cancela_e_remarca_so_a_propria_reserva(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    api = Api(RYU)
+    minha = reservar(api, guile, corte)
+    de_outro = reservar(api, guile, corte, phone="+5511999990005", start=horario(60), name="Dan")
+
+    leitura = api.get(por_token(minha["token"]))
+    assert leitura.status_code == 200, leitura.content
+    assert leitura.json()["id"] == minha["id"] and "token" not in leitura.json()
+
+    # O token da minha reserva não alcança a do Dan: nem por id, nem por horário.
+    remarcada = api.post(por_token(minha["token"], "/reschedule"), {"start": horario(30)})
+    assert remarcada.status_code == 201, remarcada.content
+    nova = remarcada.json()
+    assert nova["id"] not in (minha["id"], de_outro["id"])
+    assert nova["start"] == horario(30) and nova["token"] and nova["token"] != minha["token"]
+
+    with tenant_context(ryu):
+        assert Booking.objects.get(pk=minha["id"]).status == BookingStatus.CANCELLED
+        assert Booking.objects.get(pk=de_outro["id"]).status == BookingStatus.CONFIRMED
+
+    # O token antigo não vale mais para mexer (a reserva dele está cancelada)...
+    velho = api.post(por_token(minha["token"], "/cancel"), None)
+    assert velho.status_code == 409 and velho.json()["code"] == "reserva_nao_ativa"
+    # ...e o novo cancela a nova.
+    cancelada = api.post(por_token(nova["token"], "/cancel"), None)
+    assert cancelada.status_code == 200, cancelada.content
+    assert cancelada.json()["status"] == "cancelled"
+    with tenant_context(ryu):
+        assert Booking.objects.get(pk=de_outro["id"]).status == BookingStatus.CONFIRMED
+
+
+def test_token_nao_vale_em_outra_barbearia_nem_adulterado_nem_vencido(
+    ryu: Tenant, ken: Tenant, guile: Professional, corte: Service
+) -> None:
+    token = reservar(Api(RYU), guile, corte)["token"]
+
+    em_ken = Api(KEN).get(por_token(token))
+    assert em_ken.status_code == 404 and em_ken.json()["code"] == "token_invalido"
+
+    api = Api(RYU)
+    adulterado = token[:-3] + ("AAA" if not token.endswith("AAA") else "BBB")
+    assert api.get(por_token(adulterado)).status_code == 404
+    assert api.post(por_token(adulterado, "/cancel"), None).status_code == 404
+
+    with tenant_context(ryu):
+        reserva = Booking.objects.get()
+    vencido = signing.dumps(
+        {"booking_id": reserva.pk, "tenant_id": ryu.pk, "exp": 0}, salt=SALT, compress=False
+    )
+    assert api.get(por_token(vencido)).status_code == 404
+
+    sem_reserva = signing.dumps(
+        {"booking_id": reserva.pk + 1000, "tenant_id": ryu.pk, "exp": 2**40}, salt=SALT
+    )
+    assert api.get(por_token(sem_reserva)).status_code == 404
+
+    with tenant_context(ryu):
+        assert Booking.objects.get().status == BookingStatus.CONFIRMED
+
+
+def test_cliente_respeita_o_prazo_da_barbearia(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    ryu.booking_cancel_min_hours = 168
+    ryu.save()
+    api = Api(RYU)
+    token = reservar(api, guile, corte)["token"]
+
+    cancelar = api.post(por_token(token, "/cancel"), None)
+    assert cancelar.status_code == 409 and cancelar.json()["code"] == "prazo_vencido"
+    remarcar = api.post(por_token(token, "/reschedule"), {"start": horario(30)})
+    assert remarcar.status_code == 409 and remarcar.json()["code"] == "prazo_vencido"
+    with tenant_context(ryu):
+        assert Booking.objects.get().status == BookingStatus.CONFIRMED
+
+
+def test_remarcar_para_horario_ocupado_falha_e_mantem_a_original(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    api = Api(RYU)
+    minha = reservar(api, guile, corte)
+    reservar(api, guile, corte, phone="+5511999990005", start=horario(60))
+
+    resposta = api.post(por_token(minha["token"], "/reschedule"), {"start": horario(60)})
+
+    assert resposta.status_code == 409
+    assert resposta.json()["code"] == "horario_indisponivel"
+    with tenant_context(ryu):
+        assert Booking.objects.get(pk=minha["id"]).status == BookingStatus.CONFIRMED
+        assert Booking.objects.count() == 2
+
+
+# --- pela sessão (dono e profissional) ------------------------------------------------------
+
+
+def test_profissional_so_mexe_na_propria_agenda_e_dono_em_todas(
+    ryu: Tenant,
+    dono_ryu: User,
+    barbeiro_ryu: User,
+    guile: Professional,
+    zangief: Professional,
+    corte: Service,
+) -> None:
+    ryu.booking_cancel_min_hours = 168  # o prazo do cliente não vale para a equipe
+    ryu.save()
+    publico = Api(RYU)
+    do_guile = reservar(publico, guile, corte)
+    do_zangief = reservar(publico, zangief, corte)
+
+    barbeiro = Api(RYU, barbeiro_ryu)
+    alheia = barbeiro.post(f"{BOOKINGS}/{do_zangief['id']}/cancel", None)
+    assert alheia.status_code == 404
+
+    remarcada = barbeiro.post(f"{BOOKINGS}/{do_guile['id']}/reschedule", {"start": horario(30)})
+    assert remarcada.status_code == 201, remarcada.content
+    assert remarcada.json()["start"] == horario(30) and remarcada.json()["token"]
+
+    dono = Api(RYU, dono_ryu)
+    cancelada = dono.post(f"{BOOKINGS}/{do_zangief['id']}/cancel", None)
+    assert cancelada.status_code == 200, cancelada.content
+    assert cancelada.json()["status"] == "cancelled"
+
+
+def test_cliente_logado_anonimo_e_outra_barbearia_nao_mexem_pela_sessao(
+    ryu: Tenant, ken: Tenant, cliente_ryu: User, guile: Professional, corte: Service
+) -> None:
+    reserva = reservar(Api(RYU), guile, corte)
+    url = f"{BOOKINGS}/{reserva['id']}/cancel"
+
+    assert Api(RYU).post(url, None).status_code == 403
+    assert Api(RYU, cliente_ryu).post(url, None).status_code == 403
+    dono_ken = User.objects.create_user("+5511999990007", SENHA, tenant=ken, role=Role.OWNER)
+    assert Api(KEN, dono_ken).post(url, None).status_code == 404
+    with tenant_context(ryu):
+        assert Booking.objects.get().status == BookingStatus.CONFIRMED
+
+
+# --- limites ---------------------------------------------------------------------------------
+
+
+def test_limite_por_ip_na_criacao(ryu: Tenant, guile: Professional, corte: Service) -> None:
+    api = Api(RYU)
+    # Sem telefone o limite por telefone não conta; sobra o por IP.
+    invalido = {k: v for k, v in pedido(guile, corte).items() if k != "phone"}
+    for _ in range(20):
+        assert api.post(BOOKINGS, invalido).status_code == 400
+    bloqueado = api.post(BOOKINGS, invalido)
+    assert bloqueado.status_code == 429
+    assert "Retry-After" in bloqueado.headers
+    # Ler pelo token não tem limite.
+    assert api.get(por_token("x")).status_code == 404
+
+
+def test_limite_por_telefone_na_criacao(ryu: Tenant, guile: Professional, corte: Service) -> None:
+    api = Api(RYU)
+    for _ in range(5):
+        assert api.post(BOOKINGS, pedido(guile, corte, start=horario(-120))).status_code == 409
+    bloqueado = api.post(BOOKINGS, pedido(guile, corte, start=horario(-120)))
+    assert bloqueado.status_code == 429
+    # Outro telefone, mesmo IP, segue (o limite por IP é maior).
+    outro = api.post(BOOKINGS, pedido(guile, corte, phone="+5511999990006"))
+    assert outro.status_code == 201
+
+
+def test_equipe_logada_nao_tem_limite(dono_ryu: User, guile: Professional, corte: Service) -> None:
+    dono = Api(RYU, dono_ryu)
+    for i in range(6):
+        reservar(dono, guile, corte, start=horario(30 * i))
+
+
+# --- "pronto quando" -------------------------------------------------------------------------
+
+
+def test_nenhuma_view_grava_booking() -> None:
+    """Issue #16: a API só lê `Booking`; quem grava é `scheduling.services`."""
+    modulo = inspect.getsource(views)
+    assert not re.search(r"Booking\.(objects|all_tenants)\.(create|update|bulk_create)\(", modulo)
+    viewset = inspect.getsource(views.BookingViewSet)
+    assert not re.search(r"\.(save|create|update|delete|bulk_create)\(", viewset)

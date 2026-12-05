@@ -9,7 +9,7 @@ from django.http import HttpRequest
 
 from tenants import current_tenant
 
-from .models import User, make_login_key
+from .models import Role, User, make_login_key
 
 
 class TenantPhoneBackend(ModelBackend):
@@ -17,6 +17,10 @@ class TenantPhoneBackend(ModelBackend):
 
     Em host de tenant só a conta daquele tenant é aceita; em host da plataforma (admin) só a
     conta da plataforma. O formulário do admin manda `username`: é o telefone.
+
+    Cliente de barbearia (`role=client` com `tenant`) não entra por senha, mesmo que alguém
+    tenha definido uma pelo admin (ADR 0005, item 1): ele chega pelo token da reserva. A conta
+    da plataforma (`tenant` nulo) entra qualquer que seja o `role`.
     """
 
     def authenticate(
@@ -39,6 +43,10 @@ class TenantPhoneBackend(ModelBackend):
             # Mesmo custo de hash para conta inexistente, para não revelar quem existe.
             User().set_password(password)
             return None
-        if user.check_password(password) and self.user_can_authenticate(user):
+        # A senha é conferida antes do papel: mesmo custo para cliente e para equipe.
+        senha_ok = user.check_password(password)
+        if user.tenant_id is not None and user.role == Role.CLIENT:
+            return None
+        if senha_ok and self.user_can_authenticate(user):
             return user
         return None

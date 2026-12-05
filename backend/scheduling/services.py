@@ -35,7 +35,8 @@ from .selectors import Slot, horarios_livres, reservas_ativas
 
 class ReservaFeita(NamedTuple):
     """Resultado de `criar_reserva`. `repetida` quando o mesmo pedido já tinha sido feito
-    (ADR 0005): a reserva devolvida é a que já existia, e a API só emite um token novo."""
+    (ADR 0005): a reserva devolvida é a que já existia, e a API a responde sem token novo
+    (decisão de 03/12; o reenvio do link fica para o WhatsApp da v0.3)."""
 
     reserva: Booking
     repetida: bool

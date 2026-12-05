@@ -1,11 +1,16 @@
+from datetime import datetime
 from typing import Any
 
+from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from catalog.models import Professional
+from accounts.models import validate_e164
+from catalog.models import Professional, Service
 from core.serializers import CleanOnSaveMixin
 
-from .models import Availability, AvailabilityException
+from .models import Availability, AvailabilityException, Booking, BookingSource, BookingStatus
 
 
 class AgendaSerializer(CleanOnSaveMixin, serializers.ModelSerializer[Any]):
@@ -69,3 +74,94 @@ class SlotsSerializer(serializers.Serializer[Any]):
     timezone = serializers.CharField()
     step_minutes = serializers.IntegerField()
     slots = SlotSerializer(many=True)
+
+
+# --- reserva (#16) ---------------------------------------------------------------------------
+
+
+class InicioComFusoField(serializers.DateTimeField):
+    """`start` de um pedido de reserva: ISO 8601 **com** fuso. O DRF leria um valor sem fuso
+    no fuso do servidor; aqui cada barbearia tem o seu, então sem fuso é erro do pedido."""
+
+    default_error_messages = {"naive": "Informe o horário com fuso (ex.: 2026-12-07T09:00-03:00)."}
+
+    def enforce_timezone(self, value: datetime) -> datetime:
+        if timezone.is_naive(value):
+            self.fail("naive")
+        return value
+
+
+class BookingCreateSerializer(serializers.Serializer[Any]):
+    """Pedido de reserva (`POST /bookings`): o que o cliente escolheu e quem ele é.
+
+    `professional` e `service` são ids desta barbearia (id de outra é "não existe"); quem
+    confere se o profissional atende o serviço e se o horário está livre é o service.
+    """
+
+    professional = serializers.PrimaryKeyRelatedField[Professional](
+        queryset=Professional.objects, help_text="Profissional desta barbearia."
+    )
+    service = serializers.PrimaryKeyRelatedField[Service](
+        queryset=Service.objects, help_text="Serviço desta barbearia."
+    )
+    start = InicioComFusoField(help_text="Início, um `start` de `GET /slots` (ISO 8601 com fuso).")
+    phone = serializers.CharField(
+        max_length=16,
+        validators=[validate_e164],
+        help_text="Telefone do cliente em E.164 (+5511999999999); é a identidade dele aqui.",
+    )
+    name = serializers.CharField(
+        max_length=120,
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="Nome do cliente; só entra se ele ainda não tem conta nesta barbearia.",
+    )
+
+
+class BookingRescheduleSerializer(serializers.Serializer[Any]):
+    """Novo início para remarcar (`POST .../reschedule`)."""
+
+    start = InicioComFusoField(
+        help_text="Novo início, um `start` de `GET /slots` (ISO 8601 com fuso)."
+    )
+
+
+class BookingCustomerSerializer(serializers.Serializer[Any]):
+    phone = serializers.CharField()
+    name = serializers.CharField()
+
+
+class BookingSerializer(serializers.Serializer[Booking]):
+    """Uma reserva como a API a mostra: horário no fuso da barbearia, ids de profissional e
+    serviço (o front já tem o catálogo) e o cliente."""
+
+    id = serializers.IntegerField()
+    professional = serializers.IntegerField(source="professional_id")
+    service = serializers.IntegerField(source="service_id")
+    customer = BookingCustomerSerializer()
+    start = serializers.SerializerMethodField()
+    end = serializers.SerializerMethodField()
+    timezone = serializers.CharField(source="tenant.timezone")
+    status = serializers.ChoiceField(choices=BookingStatus.choices)
+    source = serializers.ChoiceField(choices=BookingSource.choices)  # type: ignore[assignment]
+
+    @extend_schema_field(OpenApiTypes.DATETIME)
+    def get_start(self, reserva: Booking) -> str:
+        inicio: datetime = reserva.slot.lower
+        return inicio.astimezone(reserva.tenant.tzinfo).isoformat()
+
+    @extend_schema_field(OpenApiTypes.DATETIME)
+    def get_end(self, reserva: Booking) -> str:
+        fim: datetime = reserva.slot.upper
+        return fim.astimezone(reserva.tenant.tzinfo).isoformat()
+
+
+class BookingWithTokenSerializer(BookingSerializer):
+    """Resposta de criar e remarcar: a reserva mais o token do link "meu horário" (ADR 0005).
+
+    `token` é nulo quando o pedido repetia uma reserva já feita: o link já foi entregue na
+    primeira resposta, e um pedido público não prova que controla o telefone para ganhar outro.
+    """
+
+    token = serializers.CharField(allow_null=True)

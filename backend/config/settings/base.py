@@ -146,9 +146,13 @@ REST_FRAMEWORK = {
         "rest_framework.renderers.JSONRenderer",
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    # Só as views que declaram throttle_classes usam isto (login). Turnstile e limites do
-    # cadastro entram na v0.2 (#17).
-    "DEFAULT_THROTTLE_RATES": {"auth.login": os.environ.get("AUTH_LOGIN_RATE", "10/min")},
+    # Só as views que declaram throttles usam isto: o login do painel e a criação pública de
+    # reserva (por IP e por telefone, ADR 0005 item 5). Turnstile entra com a tela (#17).
+    "DEFAULT_THROTTLE_RATES": {
+        "auth.login": os.environ.get("AUTH_LOGIN_RATE", "10/min"),
+        "bookings.ip": os.environ.get("BOOKINGS_IP_RATE", "20/min"),
+        "bookings.phone": os.environ.get("BOOKINGS_PHONE_RATE", "5/min"),
+    },
 }
 
 SPECTACULAR_SETTINGS = {
@@ -158,6 +162,8 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "ENUM_NAME_OVERRIDES": {
         "HealthStateEnum": "core.views.CHECK_STATES",
+        "BookingStatusEnum": "scheduling.models.BookingStatus.choices",
+        "BookingSourceEnum": "scheduling.models.BookingSource.choices",
     },
 }
 

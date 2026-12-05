@@ -1,6 +1,6 @@
 # ADR 0005 · Cliente sem senha: a identidade do cliente é o telefone
 
-- Status: aceito (PR #29, 2026-12-02)
+- Status: aceito (PR #29, 2026-12-02); item 3 ajustado em 2026-12-03 (repetição sem token novo)
 - Data: 2026-12-02
 - Decide: iamSenna
 - Relacionadas: ADR 0003 (conta por barbearia; substitui parte do item 6), issues #16 e #17
@@ -34,8 +34,9 @@ entram no painel todo dia e mexem na agenda dos outros.
    `User` cliente e grava a reserva na mesma transação. A resposta **não** abre sessão: quem
    diz um telefone não passa a ver as reservas daquele telefone. A criação é **idempotente**:
    repetir o mesmo pedido (mesmo telefone, profissional, serviço e horário, reserva ainda ativa)
-   devolve a reserva já feita com um token novo, em vez de "horário indisponível", para a
-   resposta perdida na rede não deixar o cliente sem o link.
+   devolve a reserva já feita (200) em vez de "horário indisponível", **sem** um token novo
+   (decisão de 03/12/2026, na #16): um pedido público não prova que controla o telefone, então
+   não ganha outro link; quem perdeu o link recebe de novo pelo WhatsApp na v0.3.
 4. **"Meu horário" por link assinado na v0.2.** A resposta da reserva traz um token assinado
    (`django.core.signing`, com `booking_id` e `tenant_id`, válido até o fim do horário) e a tela
    de confirmação mostra o link `/r/<token>`, que o cliente guarda ou recebe pelo WhatsApp do
@@ -67,8 +68,8 @@ entram no painel todo dia e mexem na agenda dos outros.
 - ADR 0003, item 6: `POST /api/v1/auth/login` passa a valer só para dono e profissional; o
   resto da ADR (conta por barbearia, cookie sem `Domain`, defesa no middleware) não muda.
 - #16 recebe `phone` e `name` na criação, acha ou cria o cliente na transação, trata a
-  repetição do mesmo pedido como idempotente, devolve token novo ao remarcar e expõe as rotas
-  por token assinado além das de sessão (dono e profissional). A recusa de senha para cliente
+  repetição do mesmo pedido como idempotente (sem token novo), devolve token novo ao remarcar e
+  expõe as rotas por token assinado além das de sessão (dono e profissional). A recusa de senha para cliente
   de barbearia no `TenantPhoneBackend` também entra na #16, com teste de que a conta da
   plataforma continua entrando no admin. `GET /api/v1/bookings/me`
   fica para a v0.3, quando existir sessão de cliente.
