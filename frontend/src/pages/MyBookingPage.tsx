@@ -1,0 +1,242 @@
+import { useCallback, useState } from "react";
+import { Link, useParams } from "react-router";
+
+import {
+  cancelBooking,
+  getBooking,
+  messageOf,
+  rescheduleBooking,
+  type Booking,
+  type Slot,
+} from "../booking/api";
+import { formatLongDate, formatTime } from "../booking/format";
+import { SlotPicker } from "../booking/SlotPicker";
+import { useCatalog } from "../booking/useCatalog";
+import { useLoader } from "../booking/useLoader";
+import { useTenant } from "../tenant/tenant-context";
+
+const STATUS_LABEL: Record<Booking["status"], string> = {
+  confirmed: "Confirmado",
+  pending_payment: "Aguardando sinal",
+  cancelled: "Cancelado",
+  done: "Atendido",
+  no_show: "Não compareceu",
+};
+
+type Mode = "view" | "cancel" | "reschedule";
+
+/** Rota `/r/:token` (#17, ADR 0005): a reserva do link, com cancelar e remarcar. O token
+ *  segue a remarcação no servidor, então depois de remarcar a mesma URL mostra a nova. */
+export function MyBookingPage() {
+  const { token = "" } = useParams();
+  const tenant = useTenant();
+  const load = useCallback(() => getBooking(token), [token]);
+  const { state, retry, replace } = useLoader(load);
+
+  if (tenant.status !== "tenant") return null;
+
+  if (state.status === "loading") return <p className="muted">Carregando…</p>;
+  if (state.status === "error") {
+    // Token adulterado, de outra barbearia ou já vencido: a API responde `token_invalido`.
+    const invalid = state.code === "token_invalido";
+    return (
+      <section className="card">
+        <h1>{invalid ? "Link sem reserva" : "Indisponível agora"}</h1>
+        <p>{state.message}</p>
+        {invalid ? (
+          <Link to="/" className="button">
+            Fazer um agendamento
+          </Link>
+        ) : (
+          <button type="button" className="button" onClick={retry}>
+            Tentar de novo
+          </button>
+        )}
+      </section>
+    );
+  }
+  return (
+    <Details
+      token={token}
+      booking={state.data}
+      timeZone={tenant.tenant.timezone}
+      onChange={replace}
+    />
+  );
+}
+
+function Details({
+  token,
+  booking,
+  timeZone,
+  onChange,
+}: {
+  token: string;
+  booking: Booking;
+  timeZone: string;
+  onChange: (booking: Booking) => void;
+}) {
+  const catalog = useCatalog();
+  const [mode, setMode] = useState<Mode>("view");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [slot, setSlot] = useState<Slot | null>(null);
+
+  const active = booking.status === "confirmed" || booking.status === "pending_payment";
+  const names = catalog.state.status === "ready" ? catalog.state.data : null;
+  const service = names?.services.find((s) => s.id === booking.service);
+  const professional = names?.professionals.find((p) => p.id === booking.professional);
+
+  function open(next: Mode) {
+    setNotice(null);
+    setError(null);
+    setSlot(null);
+    setMode(next);
+  }
+
+  async function cancel() {
+    setPending(true);
+    setError(null);
+    try {
+      onChange(await cancelBooking(token));
+      setMode("view");
+      setNotice("Horário cancelado. Ele ficou livre para outra pessoa.");
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function reschedule() {
+    if (!slot) return;
+    setPending(true);
+    setError(null);
+    try {
+      const created = await rescheduleBooking(token, slot.start);
+      // A URL não muda: o link antigo já aponta para a reserva nova (decisão de 07/12).
+      onChange(created);
+      setMode("view");
+      setSlot(null);
+      setNotice(
+        `Remarcado para ${formatLongDate(created.start, timeZone)} às ${formatTime(created.start, timeZone)}.`,
+      );
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <h1>Meu horário</h1>
+      <p className={`status status--${booking.status}`}>{STATUS_LABEL[booking.status]}</p>
+      <dl className="summary">
+        <div>
+          <dt>Quando</dt>
+          <dd>
+            {formatLongDate(booking.start, timeZone)} · {formatTime(booking.start, timeZone)}–
+            {formatTime(booking.end, timeZone)}
+          </dd>
+        </div>
+        <div>
+          <dt>Serviço</dt>
+          <dd>{service?.name ?? "Serviço"}</dd>
+        </div>
+        <div>
+          <dt>Com</dt>
+          <dd>{professional?.display_name ?? "Profissional da barbearia"}</dd>
+        </div>
+        <div>
+          <dt>Cliente</dt>
+          <dd>{booking.customer.name || booking.customer.phone}</dd>
+        </div>
+      </dl>
+
+      {notice && <p className="notice">{notice}</p>}
+      {error && (
+        <p className="alert" role="alert">
+          {error}
+        </p>
+      )}
+
+      {active && mode === "view" && (
+        <div className="actions">
+          <button type="button" className="button" onClick={() => open("reschedule")}>
+            Remarcar
+          </button>
+          <button type="button" className="button button--ghost" onClick={() => open("cancel")}>
+            Cancelar horário
+          </button>
+        </div>
+      )}
+
+      {active && mode === "cancel" && (
+        <div className="confirm">
+          <p>Cancelar este horário? Ele fica livre para outra pessoa na hora.</p>
+          <div className="actions">
+            <button
+              type="button"
+              className="button button--danger"
+              disabled={pending}
+              onClick={() => void cancel()}
+            >
+              {pending ? "Cancelando…" : "Sim, cancelar"}
+            </button>
+            <button
+              type="button"
+              className="button button--ghost"
+              disabled={pending}
+              onClick={() => open("view")}
+            >
+              Manter
+            </button>
+          </div>
+        </div>
+      )}
+
+      {active && mode === "reschedule" && (
+        <div className="confirm">
+          <h2>Novo horário</h2>
+          <SlotPicker
+            service={booking.service}
+            professional={booking.professional}
+            timeZone={timeZone}
+            value={slot}
+            onChange={setSlot}
+          />
+          <div className="actions">
+            <button
+              type="button"
+              className="button"
+              disabled={pending || !slot}
+              onClick={() => void reschedule()}
+            >
+              {pending
+                ? "Remarcando…"
+                : slot
+                  ? `Remarcar para ${formatTime(slot.start, timeZone)}`
+                  : "Escolha um horário"}
+            </button>
+            <button
+              type="button"
+              className="button button--ghost"
+              disabled={pending}
+              onClick={() => open("view")}
+            >
+              Voltar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!active && (
+        <Link to="/" className="button">
+          Fazer um novo agendamento
+        </Link>
+      )}
+    </section>
+  );
+}
