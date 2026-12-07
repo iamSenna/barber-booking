@@ -43,10 +43,24 @@ export function BookingPage() {
       </section>
     );
   }
-  return <Flow catalog={catalog.state.data} timeZone={tenant.tenant.timezone} />;
+  return (
+    <Flow
+      catalog={catalog.state.data}
+      timeZone={tenant.tenant.timezone}
+      horizonDays={tenant.tenant.booking_horizon_days}
+    />
+  );
 }
 
-function Flow({ catalog, timeZone }: { catalog: Catalog; timeZone: string }) {
+function Flow({
+  catalog,
+  timeZone,
+  horizonDays,
+}: {
+  catalog: Catalog;
+  timeZone: string;
+  horizonDays: number;
+}) {
   const [service, setService] = useState<Service | null>(null);
   // `null`: ainda não escolheu; `ANY`: qualquer um que atenda (a API junta as agendas).
   const [professional, setProfessional] = useState<Professional | typeof ANY | null>(null);
@@ -192,6 +206,7 @@ function Flow({ catalog, timeZone }: { catalog: Catalog; timeZone: string }) {
             service={service.id}
             professional={professional === ANY ? undefined : professional.id}
             timeZone={timeZone}
+            horizonDays={horizonDays}
             value={slot}
             onChange={(next) => {
               setSlot(next);

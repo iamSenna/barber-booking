@@ -89,7 +89,7 @@ export interface paths {
         put?: never;
         /**
          * Reservar (público)
-         * @description Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429).
+         * @description Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).
          */
         post: operations["bookings_create"];
         delete?: never;
@@ -739,12 +739,17 @@ export interface components {
             step_minutes: number;
             slots: components["schemas"]["Slot"][];
         };
-        /** @description O que a SPA precisa no boot: quem é a barbearia do host e os tokens do tema. */
+        /**
+         * @description O que a SPA precisa no boot: quem é a barbearia do host, os tokens do tema e até
+         *     quantos dias à frente o cliente marca (`booking_horizon_days`, o seletor de dias).
+         */
         Tenant: {
             readonly slug: string;
             readonly name: string;
             readonly timezone: string;
             readonly theme: unknown;
+            /** Horizonte (dias) */
+            readonly booking_horizon_days: number;
         };
         User: {
             readonly id: number;
@@ -938,6 +943,14 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detail"];
                 };
             };
             404: {

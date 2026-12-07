@@ -6,7 +6,6 @@ import { useLoader } from "./useLoader";
 
 const FIRST_DAYS = 14;
 const MORE_DAYS = 7;
-const MAX_DAYS = 30; // `Tenant.booking_horizon_days` padrão; além dele a API devolve vazio
 const PERIODS: Period[] = ["Manhã", "Tarde", "Noite"];
 
 interface Props {
@@ -14,15 +13,27 @@ interface Props {
   /** Sem profissional, a API junta todos os que atendem o serviço. */
   professional?: number;
   timeZone: string;
+  /** `Tenant.booking_horizon_days` (de `GET /tenant`): além dele a API não oferece horário,
+   *  então a tira de dias para aí. */
+  horizonDays: number;
   value: Slot | null;
   onChange: (slot: Slot) => void;
 }
 
-/** Dia e horário (passo "Horário" do fluxo e o "Remarcar" de Meu horário): tira de 14 dias
- *  a partir de hoje e, no dia escolhido, os horários de `GET /slots` por período. */
-export function SlotPicker({ service, professional, timeZone, value, onChange }: Props) {
-  const [count, setCount] = useState(FIRST_DAYS);
-  const days = upcomingDays(count, timeZone);
+/** Dia e horário (passo "Horário" do fluxo e o "Remarcar" de Meu horário): tira de até 14
+ *  dias a partir de hoje, "mais dias" até o horizonte da barbearia e, no dia escolhido, os
+ *  horários de `GET /slots` por período. */
+export function SlotPicker({
+  service,
+  professional,
+  timeZone,
+  horizonDays,
+  value,
+  onChange,
+}: Props) {
+  const maxDays = Math.max(1, Math.floor(horizonDays));
+  const [count, setCount] = useState(Math.min(FIRST_DAYS, maxDays));
+  const days = upcomingDays(Math.min(count, maxDays), timeZone);
   const [day, setDay] = useState(days[0]?.key ?? "");
   const load = useCallback(
     () => loadSlots(service, day, professional),
@@ -47,14 +58,14 @@ export function SlotPicker({ service, professional, timeZone, value, onChange }:
             <small>{d.month}</small>
           </button>
         ))}
-        {count < MAX_DAYS && (
+        {count < maxDays && (
           <button
             type="button"
             className="day day--more"
-            onClick={() => setCount(Math.min(MAX_DAYS, count + MORE_DAYS))}
+            onClick={() => setCount(Math.min(maxDays, count + MORE_DAYS))}
           >
             <small>mais</small>
-            <strong>+{MORE_DAYS}</strong>
+            <strong>+{Math.min(MORE_DAYS, maxDays - count)}</strong>
             <small>dias</small>
           </button>
         )}

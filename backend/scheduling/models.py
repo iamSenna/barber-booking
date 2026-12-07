@@ -382,8 +382,13 @@ class Booking(ValidatedTenantModel):
                 | (Q(status=BookingStatus.CANCELLED) & ~Q(rescheduled_to=models.F("id"))),
                 name="scheduling_booking_rescheduled_only_cancelled",
             ),
-            # Alvo da FK composta `(rescheduled_to_id, tenant_id)` (migration 0005).
+            # Alvos das FKs compostas `(rescheduled_to_id, tenant_id)` e `(rescheduled_to_id,
+            # customer_id)` (migration 0005): a cadeia que o token segue nunca muda de
+            # barbearia nem de cliente, nem por SQL direto.
             models.UniqueConstraint(fields=["id", "tenant"], name="scheduling_booking_id_tenant"),
+            models.UniqueConstraint(
+                fields=["id", "customer"], name="scheduling_booking_id_customer"
+            ),
         ]
 
     def __str__(self) -> str:

@@ -24,14 +24,28 @@ export interface Day {
   month: string; // "dez"
 }
 
+/** O instante que é meio-dia de hoje no fuso dado. */
+function localNoon(now: Date, timeZone: string): Date {
+  const p = parts(now, timeZone, {
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    hourCycle: "h23",
+  });
+  const sinceMidnight = (Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second)) * 1000;
+  return new Date(now.getTime() - sinceMidnight + 12 * 3_600_000);
+}
+
 /** Os próximos `count` dias a partir de hoje no fuso da barbearia. */
 export function upcomingDays(count: number, timeZone: string, now = new Date()): Day[] {
   const days: Day[] = [];
   const today = dayKey(now, timeZone);
+  // Só o dia-chave importa, então o passo é de 24 h a partir do MEIO-DIA local de hoje: na
+  // troca de horário de verão um dia tem 23 ou 25 h, e partindo de perto da meia-noite o
+  // passo pularia ou repetiria uma data; do meio-dia ele nunca cruza a meia-noite.
+  const noon = localNoon(now, timeZone);
   for (let i = 0; i < count; i += 1) {
-    // Somar 24 h funciona porque só o dia-chave importa; a troca de horário de verão muda a
-    // hora, não a data (o passo é dado ao meio-dia para não cruzar a meia-noite).
-    const date = new Date(now.getTime() + i * 86_400_000);
+    const date = new Date(noon.getTime() + i * 86_400_000);
     const key = dayKey(date, timeZone);
     const p = parts(date, timeZone, { weekday: "short", day: "numeric", month: "short" });
     days.push({

@@ -14,6 +14,7 @@ import pytest
 from django.core import signing
 from django.core.cache import cache
 from django.db import IntegrityError, connection, transaction
+from django.test import Client
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from accounts.models import Role, User
@@ -216,6 +217,32 @@ def test_pedido_mal_formado_e_400(
         assert Booking.objects.count() == 0
 
 
+def test_criar_exige_csrf_mesmo_sem_sessao(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    """Um formulário em outro site não reserva aqui com o navegador do visitante: sem o cookie
+    `csrftoken` e o header `X-CSRFToken` o POST público é 403, como no login."""
+    client = Client(enforce_csrf_checks=True)
+    dados = pedido(guile, corte)
+
+    sem_csrf = client.post(BOOKINGS, dados, HTTP_HOST=RYU)  # formulário, sem token
+    assert sem_csrf.status_code == 403, sem_csrf.content
+    sem_csrf_json = client.post(BOOKINGS, dados, content_type="application/json", HTTP_HOST=RYU)
+    assert sem_csrf_json.status_code == 403
+    with tenant_context(ryu):
+        assert Booking.objects.count() == 0
+
+    client.get("/api/v1/auth/csrf", HTTP_HOST=RYU)
+    com_csrf = client.post(
+        BOOKINGS,
+        dados,
+        content_type="application/json",
+        HTTP_HOST=RYU,
+        HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value,
+    )
+    assert com_csrf.status_code == 201, com_csrf.content
+
+
 def test_host_da_plataforma_nao_tem_reserva(
     ryu: Tenant, guile: Professional, corte: Service
 ) -> None:
@@ -308,24 +335,30 @@ def test_banco_so_deixa_reserva_cancelada_apontar_para_outra(
             source="link",
         )
 
+    # Reserva do mesmo cliente de `a`, num horário livre: o único alvo válido para a cadeia.
+    mesma_cliente = reservar(api, guile, corte, start=horario(60))["id"]
+
     with tenant_context(ryu):
         confirmada = Booking.objects.filter(pk=a)
         cancelada = Booking.objects.filter(pk=a, status=BookingStatus.CONFIRMED)
-        # Confirmada não aponta para ninguém; cancelada não aponta para si mesma nem para
-        # reserva de outra barbearia (FK composta da migration 0005).
-        for alvo in (b, a):
+        # Confirmada não aponta para ninguém; cancelada não aponta para si mesma, nem para
+        # reserva de outro cliente (o link antigo seguiria até ela), nem para reserva de outra
+        # barbearia (FKs compostas da migration 0005).
+        for alvo in (mesma_cliente, a):
             with pytest.raises(IntegrityError), transaction.atomic():
                 confirmada.update(rescheduled_to=alvo)
-        with pytest.raises(IntegrityError), transaction.atomic():
-            cancelada.update(status=BookingStatus.CANCELLED, rescheduled_to=a)
+        for alvo in (a, b):
+            with pytest.raises(IntegrityError), transaction.atomic():
+                cancelada.update(status=BookingStatus.CANCELLED, rescheduled_to=alvo)
         # O ORM já recusa cruzar tenant (`TenantMismatch`); em SQL direto, quem recusa é a FK.
+        # O `UPDATE` fica no tenant corrente (`tenant_id` no WHERE), como todo SQL à mão aqui.
         with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cur:
             cur.execute(
                 "UPDATE scheduling_booking SET status = 'cancelled', rescheduled_to_id = %s "
-                "WHERE id = %s",
-                [de_ken.pk, a],
+                "WHERE id = %s AND tenant_id = %s",
+                [de_ken.pk, a, ryu.pk],
             )
-        assert cancelada.update(status=BookingStatus.CANCELLED, rescheduled_to=b) == 1
+        assert cancelada.update(status=BookingStatus.CANCELLED, rescheduled_to=mesma_cliente) == 1
 
 
 def test_token_nao_vale_em_outra_barbearia_nem_adulterado_nem_vencido(

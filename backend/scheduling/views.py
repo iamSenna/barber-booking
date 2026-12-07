@@ -11,6 +11,8 @@ from datetime import date
 from typing import Any, NoReturn
 
 from django.db.models import QuerySet
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_protect
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -353,13 +355,15 @@ TOKEN_PARAM = OpenApiParameter(
             'ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido '
             "(telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde "
             "200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP "
-            "e por telefone (429)."
+            "e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo "
+            "sem sessão (403 sem eles)."
         ),
         request=BookingCreateSerializer,
         responses={
             201: BookingWithTokenSerializer,
             200: BookingRepetidaSerializer,
             400: MAL_FORMADO,
+            403: DetailSerializer,
             404: RecusaSerializer,
             409: RecusaSerializer,
             429: LIMITE,
@@ -451,6 +455,10 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
             queryset = queryset.filter(professional__user_id=self.request.user.pk or 0)
         return queryset
 
+    # O DRF só exige CSRF quando há sessão; a criação é anônima, então sem isto um formulário
+    # em outro site faria o navegador de qualquer visitante reservar aqui (e com o IP dele).
+    # Mesma régua do login (`accounts.views.LoginView`); a SPA já manda o header.
+    @method_decorator(csrf_protect)
     def create(self, request: Request) -> Response:
         dados = BookingCreateSerializer(data=request.data)
         dados.is_valid(raise_exception=True)

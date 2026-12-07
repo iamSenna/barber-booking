@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { Link, useParams } from "react-router";
 
 import {
+  ApiFailure,
   cancelBooking,
   getBooking,
   messageOf,
@@ -60,20 +61,26 @@ export function MyBookingPage() {
       token={token}
       booking={state.data}
       timeZone={tenant.tenant.timezone}
+      horizonDays={tenant.tenant.booking_horizon_days}
       onChange={replace}
     />
   );
 }
 
+const UNSURE =
+  "Sem resposta da barbearia. Confira abaixo se o horário mudou; se não, tente de novo.";
+
 function Details({
   token,
   booking,
   timeZone,
+  horizonDays,
   onChange,
 }: {
   token: string;
   booking: Booking;
   timeZone: string;
+  horizonDays: number;
   onChange: (booking: Booking) => void;
 }) {
   const catalog = useCatalog();
@@ -95,6 +102,24 @@ function Details({
     setMode(next);
   }
 
+  /** Sem resposta (rede, timeout) o pedido pode ter sido feito mesmo assim: relê a reserva
+   *  pelo token (que segue a remarcação) para a tela mostrar o que vale no servidor, em vez
+   *  de deixar o cliente cancelar ou remarcar de novo às cegas. */
+  async function afterFailure(failure: unknown) {
+    if (failure instanceof ApiFailure && failure.code === "network") {
+      try {
+        onChange(await getBooking(token));
+        setMode("view");
+        setSlot(null);
+        setError(UNSURE);
+        return;
+      } catch {
+        // Continua sem rede: fica a mensagem da falha original.
+      }
+    }
+    setError(messageOf(failure));
+  }
+
   async function cancel() {
     setPending(true);
     setError(null);
@@ -103,7 +128,7 @@ function Details({
       setMode("view");
       setNotice("Horário cancelado. Ele ficou livre para outra pessoa.");
     } catch (failure) {
-      setError(messageOf(failure));
+      await afterFailure(failure);
     } finally {
       setPending(false);
     }
@@ -123,7 +148,7 @@ function Details({
         `Remarcado para ${formatLongDate(created.start, timeZone)} às ${formatTime(created.start, timeZone)}.`,
       );
     } catch (failure) {
-      setError(messageOf(failure));
+      await afterFailure(failure);
     } finally {
       setPending(false);
     }
@@ -204,6 +229,7 @@ function Details({
             service={booking.service}
             professional={booking.professional}
             timeZone={timeZone}
+            horizonDays={horizonDays}
             value={slot}
             onChange={setSlot}
           />
