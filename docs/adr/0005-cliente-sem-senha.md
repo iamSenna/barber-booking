@@ -1,6 +1,7 @@
 # ADR 0005 · Cliente sem senha: a identidade do cliente é o telefone
 
-- Status: aceito (PR #29, 2026-12-02); item 3 ajustado em 2026-12-03 (repetição sem token novo)
+- Status: aceito (PR #29, 2026-12-02); item 3 ajustado em 2026-12-03 (repetição sem token novo);
+  itens 4 e 5 ajustados em 2026-12-07 (link antigo segue a remarcação; Turnstile fora do piloto)
 - Data: 2026-12-02
 - Decide: iamSenna
 - Relacionadas: ADR 0003 (conta por barbearia; substitui parte do item 6), issues #16 e #17
@@ -40,16 +41,23 @@ entram no painel todo dia e mexem na agenda dos outros.
    motivo esse 200 traz só `id`, horário e `token` nulo, sem `customer` (decisão de 05/12/2026,
    revisão do PR #32): repetir o pedido não dá direito ao nome gravado na primeira vez.
 4. **"Meu horário" por link assinado na v0.2.** A resposta da reserva traz um token assinado
-   (`django.core.signing`, com `booking_id` e `tenant_id`, válido até o fim do horário) e a tela
-   de confirmação mostra o link `/r/<token>`, que o cliente guarda ou recebe pelo WhatsApp do
-   barbeiro. `GET /api/v1/bookings/r/<token>`, `POST …/cancel` e `POST …/reschedule` aceitam
-   esse token no lugar da sessão e só alcançam aquela reserva. Remarcar devolve um token novo,
-   válido até o fim do **novo** horário, e a tela troca o link. Na v0.3 o código no WhatsApp
-   verifica o telefone e aí abre uma sessão de cliente com todas as reservas dele; o link
-   assinado continua valendo como atalho.
-5. **Sem senha, a proteção contra abuso vai para a criação da reserva:** Turnstile e rate
-   limit por IP e por telefone em `POST /api/v1/bookings` (já previstos na #17 para o cadastro;
-   passam a ser obrigatórios ali). `AUTH_LOGIN_RATE` segue só para o painel. O contador é um
+   (`django.core.signing`, com `booking_id` e `tenant_id`) e a tela de confirmação mostra o
+   link `/r/<token>`, que o cliente guarda ou recebe pelo WhatsApp do barbeiro.
+   `GET /api/v1/bookings/r/<token>`, `POST …/cancel` e `POST …/reschedule` aceitam esse token
+   no lugar da sessão e só alcançam aquela reserva. Remarcar é cancelar e criar outra (#16), e
+   a cancelada guarda `rescheduled_to`; **o link antigo continua valendo** (decisão de
+   07/12/2026, revisão da parte B): o token segue essa cadeia até a reserva vigente, então o
+   link que ficou no WhatsApp do cliente abre, cancela e remarca o horário atual, quantas vezes
+   ele remarcar. A validade por isso não vai assinada no token: é o fim do horário da reserva
+   em que a cadeia termina. A resposta de remarcar ainda traz um token novo (aponta direto para
+   a nova), mas a tela não precisa trocar o link. Na v0.3 o código no WhatsApp verifica o
+   telefone e aí abre uma sessão de cliente com todas as reservas dele; o link assinado
+   continua valendo como atalho.
+5. **Sem senha, a proteção contra abuso vai para a criação da reserva:** rate limit por IP e
+   por telefone em `POST /api/v1/bookings` (já previsto na #17 para o cadastro; passa a ser
+   obrigatório ali). O Turnstile (anti-robô da Cloudflare) **fica fora do piloto v0.2**
+   (decisão de 07/12/2026): entra só se o rate limit se mostrar insuficiente no uso real.
+   `AUTH_LOGIN_RATE` segue só para o painel. O contador é um
    `INCR` por janela fixa no Redis (atômico); com o Redis fora do ar o limite deixa passar e
    registra aviso, porque o lock e a constraint do banco já impedem duplicidade e um 503
    pararia a barbearia inteira por causa do cache (decisão de 05/12/2026, revisão do PR #32).
@@ -73,13 +81,14 @@ entram no painel todo dia e mexem na agenda dos outros.
 - ADR 0003, item 6: `POST /api/v1/auth/login` passa a valer só para dono e profissional; o
   resto da ADR (conta por barbearia, cookie sem `Domain`, defesa no middleware) não muda.
 - #16 recebe `phone` e `name` na criação, acha ou cria o cliente na transação, trata a
-  repetição do mesmo pedido como idempotente (sem token novo), devolve token novo ao remarcar e
-  expõe as rotas por token assinado além das de sessão (dono e profissional). A recusa de senha para cliente
+  repetição do mesmo pedido como idempotente (sem token novo), liga a cancelada à nova ao
+  remarcar (`rescheduled_to`, para o link antigo seguir valendo) e expõe as rotas por token
+  assinado além das de sessão (dono e profissional). A recusa de senha para cliente
   de barbearia no `TenantPhoneBackend` também entra na #16, com teste de que a conta da
   plataforma continua entrando no admin. `GET /api/v1/bookings/me`
   fica para a v0.3, quando existir sessão de cliente.
 - #17 perde a tela de senha; o passo final pede telefone e nome, e a confirmação mostra o link
-  "Meu horário". Turnstile e rate limit ficam na criação da reserva.
+  "Meu horário". O rate limit fica na criação da reserva; Turnstile só depois do piloto.
 - O `LoginPage` atual continua existindo, mas só é usado em `/painel`.
 - Uma conta de cliente criada antes desta ADR com senha definida passa a não logar por ela:
   hoje não existe nenhuma fora de dev.

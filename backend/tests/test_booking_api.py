@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.core import signing
 from django.core.cache import cache
+from django.db import IntegrityError, connection, transaction
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from accounts.models import Role, User
@@ -254,15 +255,77 @@ def test_token_le_cancela_e_remarca_so_a_propria_reserva(
         assert Booking.objects.get(pk=minha["id"]).status == BookingStatus.CANCELLED
         assert Booking.objects.get(pk=de_outro["id"]).status == BookingStatus.CONFIRMED
 
-    # O token antigo não vale mais para mexer (a reserva dele está cancelada)...
-    velho = api.post(por_token(minha["token"], "/cancel"), None)
-    assert velho.status_code == 409 and velho.json()["code"] == "reserva_nao_ativa"
-    # ...e o novo cancela a nova.
-    cancelada = api.post(por_token(nova["token"], "/cancel"), None)
+    # O link antigo (o do WhatsApp do cliente) continua valendo: abre a reserva nova
+    # (decisão de 07/12), e a leitura da antiga diz para onde ela foi.
+    pelo_velho = api.get(por_token(minha["token"]))
+    assert pelo_velho.status_code == 200, pelo_velho.content
+    assert pelo_velho.json()["id"] == nova["id"] and pelo_velho.json()["rescheduled_to"] is None
+    assert api.get(por_token(nova["token"])).json() == pelo_velho.json()
+    with tenant_context(ryu):
+        assert Booking.objects.get(pk=minha["id"]).rescheduled_to_id == nova["id"]
+
+    # ...e cancela a nova, só ela.
+    cancelada = api.post(por_token(minha["token"], "/cancel"), None)
     assert cancelada.status_code == 200, cancelada.content
-    assert cancelada.json()["status"] == "cancelled"
+    assert cancelada.json()["id"] == nova["id"] and cancelada.json()["status"] == "cancelled"
+    de_novo = api.post(por_token(nova["token"], "/cancel"), None)
+    assert de_novo.status_code == 409 and de_novo.json()["code"] == "reserva_nao_ativa"
     with tenant_context(ryu):
         assert Booking.objects.get(pk=de_outro["id"]).status == BookingStatus.CONFIRMED
+
+
+def test_link_antigo_segue_a_cadeia_de_remarcacoes(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    api = Api(RYU)
+    primeira = reservar(api, guile, corte)
+    segunda = api.post(por_token(primeira["token"], "/reschedule"), {"start": horario(30)}).json()
+    # Remarcando de novo pelo link ANTIGO: ele age sobre a segunda e cria a terceira.
+    terceira_resp = api.post(por_token(primeira["token"], "/reschedule"), {"start": horario(60)})
+    assert terceira_resp.status_code == 201, terceira_resp.content
+    terceira = terceira_resp.json()
+
+    for token in (primeira["token"], segunda["token"], terceira["token"]):
+        assert api.get(por_token(token)).json()["id"] == terceira["id"]
+    with tenant_context(ryu):
+        assert Booking.objects.get(pk=primeira["id"]).rescheduled_to_id == segunda["id"]
+        assert Booking.objects.get(pk=segunda["id"]).rescheduled_to_id == terceira["id"]
+        assert Booking.objects.filter(status=BookingStatus.CONFIRMED).count() == 1
+
+
+def test_banco_so_deixa_reserva_cancelada_apontar_para_outra(
+    ryu: Tenant, ken: Tenant, guile: Professional, corte: Service
+) -> None:
+    api = Api(RYU)
+    a = reservar(api, guile, corte)["id"]
+    b = reservar(api, guile, corte, start=horario(30), phone="+5511999990005", name="Dan")["id"]
+    with tenant_context(ken):
+        de_ken = Booking.objects.create(
+            professional=Professional.objects.create(display_name="Ken"),
+            customer=User.objects.create_user("+5511999990006", None, tenant=ken, name="Eliza"),
+            service=Service.objects.create(name="Corte", duration_minutes=30, price="35.00"),
+            slot=(proxima_segunda(), proxima_segunda() + timedelta(minutes=30)),
+            source="link",
+        )
+
+    with tenant_context(ryu):
+        confirmada = Booking.objects.filter(pk=a)
+        cancelada = Booking.objects.filter(pk=a, status=BookingStatus.CONFIRMED)
+        # Confirmada não aponta para ninguém; cancelada não aponta para si mesma nem para
+        # reserva de outra barbearia (FK composta da migration 0005).
+        for alvo in (b, a):
+            with pytest.raises(IntegrityError), transaction.atomic():
+                confirmada.update(rescheduled_to=alvo)
+        with pytest.raises(IntegrityError), transaction.atomic():
+            cancelada.update(status=BookingStatus.CANCELLED, rescheduled_to=a)
+        # O ORM já recusa cruzar tenant (`TenantMismatch`); em SQL direto, quem recusa é a FK.
+        with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cur:
+            cur.execute(
+                "UPDATE scheduling_booking SET status = 'cancelled', rescheduled_to_id = %s "
+                "WHERE id = %s",
+                [de_ken.pk, a],
+            )
+        assert cancelada.update(status=BookingStatus.CANCELLED, rescheduled_to=b) == 1
 
 
 def test_token_nao_vale_em_outra_barbearia_nem_adulterado_nem_vencido(
@@ -280,15 +343,20 @@ def test_token_nao_vale_em_outra_barbearia_nem_adulterado_nem_vencido(
 
     with tenant_context(ryu):
         reserva = Booking.objects.get()
-    vencido = signing.dumps(
-        {"booking_id": reserva.pk, "tenant_id": ryu.pk, "exp": 0}, salt=SALT, compress=False
-    )
-    assert api.get(por_token(vencido)).status_code == 404
-
     sem_reserva = signing.dumps(
-        {"booking_id": reserva.pk + 1000, "tenant_id": ryu.pk, "exp": 2**40}, salt=SALT
+        {"booking_id": reserva.pk + 1000, "tenant_id": ryu.pk}, salt=SALT, compress=False
     )
     assert api.get(por_token(sem_reserva)).status_code == 404
+    torto = signing.dumps({"booking_id": str(reserva.pk), "tenant_id": ryu.pk}, salt=SALT)
+    assert api.get(por_token(torto)).status_code == 404
+
+    # Vencido é a reserva já ter terminado: a validade não vem no token, vem do horário.
+    assert api.get(por_token(token)).status_code == 200
+    with tenant_context(ryu):
+        ontem = datetime.now(tz=SP) - timedelta(days=1)
+        Booking.objects.filter(pk=reserva.pk).update(slot=(ontem, ontem + timedelta(minutes=30)))
+    vencido = api.get(por_token(token))
+    assert vencido.status_code == 404 and vencido.json()["code"] == "token_invalido"
 
     with tenant_context(ryu):
         assert Booking.objects.get().status == BookingStatus.CONFIRMED

@@ -115,8 +115,9 @@ export interface paths {
          *     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
          *       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
          *     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
-         *       reserva (ADR 0005), respeitando o prazo da barbearia. Token inválido, vencido, de outra
-         *       barbearia ou de reserva inexistente: 404 `token_invalido`.
+         *       reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`
+         *       até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido
+         *       (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.
          */
         post: operations["bookings_cancel_create"];
         delete?: never;
@@ -154,14 +155,7 @@ export interface paths {
         };
         /**
          * Minha reserva (pelo token)
-         * @description `/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
-         *
-         *     - `POST /bookings`: público, cria (cliente pelo link; dono e profissional pelo painel).
-         *     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
-         *       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
-         *     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
-         *       reserva (ADR 0005), respeitando o prazo da barbearia. Token inválido, vencido, de outra
-         *       barbearia ou de reserva inexistente: 404 `token_invalido`.
+         * @description A reserva vigente do link: se ela foi remarcada, devolve a que a substituiu (`rescheduled_to`), então o link antigo continua abrindo o horário atual. Vale até o fim desse horário; depois, 404 `token_invalido`.
          */
         get: operations["bookings_r_retrieve"];
         put?: never;
@@ -203,7 +197,7 @@ export interface paths {
         put?: never;
         /**
          * Remarcar minha reserva (pelo token)
-         * @description Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo, válido até o fim do novo horário; o antigo deixa de servir para remarcar ou cancelar.
+         * @description Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo; o link antigo continua valendo e passa a abrir, cancelar e remarcar a reserva nova (decisão de 07/12).
          */
         post: operations["bookings_r_reschedule_create"];
         delete?: never;
@@ -487,6 +481,8 @@ export interface components {
             customer: components["schemas"]["BookingCustomer"];
             status: components["schemas"]["BookingStatusEnum"];
             source: components["schemas"]["BookingSourceEnum"];
+            /** @description Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada. */
+            rescheduled_to: number | null;
         };
         /**
          * @description Pedido de reserva (`POST /bookings`): o que o cliente escolheu e quem ele é.
@@ -573,6 +569,8 @@ export interface components {
             customer: components["schemas"]["BookingCustomer"];
             status: components["schemas"]["BookingStatusEnum"];
             source: components["schemas"]["BookingSourceEnum"];
+            /** @description Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada. */
+            rescheduled_to: number | null;
             readonly token: string;
         };
         /**

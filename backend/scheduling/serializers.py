@@ -169,6 +169,11 @@ class BookingSerializer(HorarioDaReservaSerializer):
     customer = BookingCustomerSerializer()
     status = serializers.ChoiceField(choices=BookingStatus.choices)
     source = serializers.ChoiceField(choices=BookingSource.choices)  # type: ignore[assignment]
+    rescheduled_to = serializers.IntegerField(
+        source="rescheduled_to_id",
+        allow_null=True,
+        help_text="Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada.",
+    )
 
 
 class BookingWithTokenSerializer(BookingSerializer):

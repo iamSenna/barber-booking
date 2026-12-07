@@ -126,7 +126,9 @@ def remarcar_reserva(
 ) -> Booking:
     """Cancela `reserva` e cria outra no `novo_inicio`, para o mesmo cliente, profissional e
     serviço, numa transação só: se o novo horário não serve, nada muda e a original continua
-    ativa. Devolve a reserva nova; a original fica `cancelled`. Mesmo prazo do cancelamento.
+    ativa. Devolve a reserva nova; a original fica `cancelled` com `rescheduled_to` apontando
+    para a nova, e é por essa ligação que o link antigo do cliente continua valendo
+    (`tokens.reserva_do_token`). Mesmo prazo do cancelamento.
 
     Trava a agenda do profissional antes da reserva: duas remarcações cruzadas (cada uma para
     o horário da outra) entram em fila em vez de se bloquearem no banco, e a segunda recebe
@@ -143,7 +145,10 @@ def remarcar_reserva(
         # O horário que acabou de vagar já conta como livre aqui (mesma transação), então
         # remarcar para o mesmo horário também funciona.
         slot = _slot_valido(atual.professional, atual.service, novo_inicio, agora)
-        return _gravar(atual.professional, atual.customer, atual.service, slot, status, origem)
+        nova = _gravar(atual.professional, atual.customer, atual.service, slot, status, origem)
+        atual.rescheduled_to = nova
+        atual.save(update_fields=["rescheduled_to", "updated_at"])
+        return nova
 
 
 # --- apoio -----------------------------------------------------------------------------------

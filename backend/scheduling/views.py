@@ -379,6 +379,11 @@ TOKEN_PARAM = OpenApiParameter(
     ),
     by_token=extend_schema(
         summary="Minha reserva (pelo token)",
+        description=(
+            "A reserva vigente do link: se ela foi remarcada, devolve a que a substituiu "
+            "(`rescheduled_to`), então o link antigo continua abrindo o horário atual. Vale "
+            "até o fim desse horário; depois, 404 `token_invalido`."
+        ),
         parameters=[TOKEN_PARAM],
         responses={200: BookingSerializer, 404: RecusaSerializer},
         auth=[],
@@ -394,8 +399,9 @@ TOKEN_PARAM = OpenApiParameter(
     reschedule_by_token=extend_schema(
         summary="Remarcar minha reserva (pelo token)",
         description=(
-            "Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo, válido "
-            "até o fim do novo horário; o antigo deixa de servir para remarcar ou cancelar."
+            "Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo; o link "
+            "antigo continua valendo e passa a abrir, cancelar e remarcar a reserva nova "
+            "(decisão de 07/12)."
         ),
         parameters=[TOKEN_PARAM],
         request=BookingRescheduleSerializer,
@@ -410,8 +416,9 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
-      reserva (ADR 0005), respeitando o prazo da barbearia. Token inválido, vencido, de outra
-      barbearia ou de reserva inexistente: 404 `token_invalido`.
+      reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`
+      até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido
+      (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.
     """
 
     lookup_value_regex = r"\d+"
