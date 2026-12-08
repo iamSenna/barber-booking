@@ -320,6 +320,32 @@ def test_link_antigo_segue_a_cadeia_de_remarcacoes(
         assert Booking.objects.filter(status=BookingStatus.CONFIRMED).count() == 1
 
 
+def test_link_antigo_vale_pelo_horario_da_reserva_vigente(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    """O prazo do link é o fim do horário em que a cadeia termina, não o da reserva original."""
+    api = Api(RYU)
+    original = reservar(api, guile, corte)
+    nova = api.post(por_token(original["token"], "/reschedule"), {"start": horario(60)}).json()
+
+    # O horário original já passou, mas a cadeia leva a uma reserva futura: o link antigo vale.
+    with tenant_context(ryu):
+        ontem = datetime.now(tz=SP) - timedelta(days=1)
+        Booking.objects.filter(pk=original["id"]).update(
+            slot=(ontem, ontem + timedelta(minutes=30))
+        )
+    pelo_antigo = api.get(por_token(original["token"]))
+    assert pelo_antigo.status_code == 200, pelo_antigo.content
+    assert pelo_antigo.json()["id"] == nova["id"]
+
+    # O inverso também: se a reserva vigente já terminou, nenhum link da cadeia abre mais.
+    with tenant_context(ryu):
+        Booking.objects.filter(pk=nova["id"]).update(slot=(ontem, ontem + timedelta(minutes=30)))
+    for token in (original["token"], nova["token"]):
+        vencido = api.get(por_token(token))
+        assert vencido.status_code == 404 and vencido.json()["code"] == "token_invalido"
+
+
 def test_banco_so_deixa_reserva_cancelada_apontar_para_outra(
     ryu: Tenant, ken: Tenant, guile: Professional, corte: Service
 ) -> None:
