@@ -12,7 +12,7 @@ O planejamento está nas milestones v0.1 a v0.4 e nas issues deste repositório.
 backend/      API Django (Dockerfile próprio)
 frontend/     SPA React + Vite + TS (cliente em /, painel em /painel)
 infra/        infraestrutura das próximas milestones (hml, backup)
-docs/         architecture.md (módulos da v0.1) e adr/ (decisões de arquitetura)
+docs/         architecture.md (módulos da v0.1), adr/ (decisões de arquitetura) e repo-publico.md (o que não entra num repositório público)
 compose.yaml  ambiente de dev: api, web (Vite), postgres 16 e redis 7
 ```
 
