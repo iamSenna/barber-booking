@@ -10,11 +10,13 @@ aparecer numa busca do Google não entra em lugar nenhum do repositório.**
 - **Segredos**: `SECRET_KEY`, senhas de banco, token do Cloudflare Tunnel, credenciais do
   R2, token do GHCR, chaves e segredos de webhook do provedor de pagamento, tokens de API do
   WhatsApp. Só por variável de ambiente; os arquivos `hml.env` e `prod.env` (ADR 0004) e o
-  `.env` de dev ficam fora do git. O `.env.example` só tem valores de dev.
+  `.env` de dev ficam fora do git (`*.env` está no `.gitignore`; só o `.env.example` entra, e
+  ele só tem valores de dev).
 - **Dados reais de pessoas**: telefone, nome, e-mail ou foto de cliente, barbeiro ou dono de
   barbearia. Vale para código, fixtures, testes, migrations de dados, prints e descrições de
-  issue e PR. Nos testes e exemplos usam-se telefones de documentação (`+5511999999999`) e
-  nomes inventados (os slugs de exemplo são personagens de jogo: `ryu`, `ken`).
+  issue e PR. Nos testes e exemplos usam-se telefones inventados com padrão óbvio
+  (`+5511999999999`, `+5511988880001`…), nunca copiados de uma pessoa, e nomes inventados
+  (os slugs de exemplo são personagens de jogo: `ryu`, `ken`).
 - **Nome e dados da barbearia piloto** ou de qualquer cliente da plataforma, inclusive o
   slug real do tenant. Nas issues ela é "a barbearia piloto".
 - **Infra real**: domínio de produção (`<dominio>` no texto), IPs, hostnames, nomes de
@@ -22,8 +24,9 @@ aparecer numa busca do Google não entra em lugar nenhum do repositório.**
   tamanho, não pelo dono.
 - **Links assinados e tokens de exemplo colados de um ambiente real.** O caminho
   `/api/v1/bookings/r/<token>` é a chave do cliente para a reserva: um print ou log com esse
-  caminho inteiro entrega a reserva a quem o ler. Em logs de acesso (proxy e api) esse
-  caminho é cortado antes do token.
+  caminho inteiro entrega a reserva a quem o ler. Hoje nada corta esse caminho nos logs:
+  é requisito da hml (#20) que o log de acesso do proxy e o da api registrem
+  `/api/v1/bookings/r/<redigido>` em vez do token, e até lá nenhum log sai do ambiente.
 - **Preços, margens, comparação de provedores e condições comerciais** da plataforma.
   Isso fica no planejamento fora do repositório; nas issues entra só o que o código precisa
   (nome do campo, regra de cálculo, não o valor).

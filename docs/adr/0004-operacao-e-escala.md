@@ -73,6 +73,8 @@ código: onde roda, como a aplicação fala com o Postgres e qual é o broker da
 - Risco aceito: VM única e compartilhada é ponto único de falha. Mitigam o backup fora da
   VM, os limites por serviço e o caminho de migração descrito acima.
 - Este repositório é público: nada aqui nomeia a máquina, o domínio real, os túneis ou as
-  contas usadas na operação. Ver `docs/repo-publico.md`.
+  credenciais usadas na operação (o dono do repositório, sim; ele é público de qualquer
+  forma). A primeira versão deste texto dizia de quem era a VM e continua no histórico do
+  git; é dado já publicado e aceito como tal. Ver `docs/repo-publico.md`.
 - Supera a frase da ADR 0001 que previa Redis como broker; a ADR 0001 foi corrigida no mesmo
   PR porque ainda estava "proposta".

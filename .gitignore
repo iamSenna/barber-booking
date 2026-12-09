@@ -1,5 +1,7 @@
-# Ambiente local
+# Arquivos de ambiente (dev, hml, prod); só o exemplo entra
 .env
+*.env
+!.env.example
 
 # Python
 __pycache__/
