@@ -319,11 +319,11 @@ class BookingPagination(PageNumberPagination):
     page_size = 50
 
 
-def _instante(request: Request, nome: str) -> datetime | None:
-    """Filtro `from`/`to` da lista: ISO 8601 com fuso, como o `start` do POST."""
+def _instante(request: Request, nome: str) -> datetime:
+    """Filtro `from`/`to` da lista: obrigatório, ISO 8601 com fuso, como o `start` do POST."""
     valor = request.query_params.get(nome)
     if not valor:
-        return None
+        raise serializers.ValidationError({nome: "Obrigatório: instante ISO 8601 com fuso."})
     try:
         instante: datetime = InicioComFusoField().run_validation(valor)
     except serializers.ValidationError as erro:
@@ -337,11 +337,13 @@ STATUS_PARAM = OpenApiParameter(
 FROM_INSTANT_PARAM = OpenApiParameter(
     "from",
     datetime,
+    required=True,
     description="Reservas que começam a partir deste instante (inclusive), ISO 8601 com fuso.",
 )
 TO_INSTANT_PARAM = OpenApiParameter(
     "to",
     datetime,
+    required=True,
     description="Reservas que começam antes deste instante (exclusive), ISO 8601 com fuso.",
 )
 
@@ -351,8 +353,9 @@ TO_INSTANT_PARAM = OpenApiParameter(
         summary="Listar reservas (dono: todas; profissional: da própria agenda)",
         description=(
             "Só pela sessão de equipe; o token do cliente não vale aqui. Ordenada pelo início. "
-            "`from`/`to` sem fuso são 400. Paginada (50 por página). Sem `token`: ele só vem "
-            "no detalhe."
+            "`from` (inclusive) e `to` (exclusive) são obrigatórios, ISO 8601 com fuso (sem um "
+            "deles ou sem fuso: 400). Paginada (50 por página). Sem `token`: ele só vem no "
+            "detalhe."
         ),
         parameters=[FROM_INSTANT_PARAM, TO_INSTANT_PARAM, PROFESSIONAL_PARAM, STATUS_PARAM],
         responses={200: BookingSerializer, 400: MAL_FORMADO, 403: DetailSerializer},
@@ -360,9 +363,9 @@ TO_INSTANT_PARAM = OpenApiParameter(
     retrieve=extend_schema(
         summary="Uma reserva com o token do link (dono: qualquer; profissional: da própria agenda)",
         description=(
-            'O `token` é o do link "meu horário", para a equipe reenviar o link ao cliente; '
-            "se a reserva foi remarcada, ele abre a vigente (`rescheduled_to`). 404 fora da "
-            "agenda do profissional."
+            'O `token` é o mesmo do link "meu horário" que o POST devolveu, para a equipe '
+            "reenviar o link ao cliente; se a reserva foi remarcada, ele abre a vigente "
+            "(`rescheduled_to`). 404 fora da agenda do profissional."
         ),
         responses={200: BookingWithTokenSerializer, 403: DetailSerializer, 404: DetailSerializer},
     ),
@@ -502,10 +505,7 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
     def list(self, request: Request) -> Response:
         queryset = self.get_queryset().order_by("slot", "pk")
         inicio, fim = _instante(request, "from"), _instante(request, "to")
-        if inicio is not None:
-            queryset = queryset.filter(slot__startswith__gte=inicio)
-        if fim is not None:
-            queryset = queryset.filter(slot__startswith__lt=fim)
+        queryset = queryset.filter(slot__startswith__gte=inicio, slot__startswith__lt=fim)
         professional = request.query_params.get("professional")
         if professional is not None and professional != "":
             # Só dígitos ASCII: `isdigit()` aceita "²", que `int()` recusa. "0" filtra (vem vazio).
