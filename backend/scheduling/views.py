@@ -44,7 +44,7 @@ from .models import (
     BookingSource,
     BookingStatus,
 )
-from .selectors import PASSO_PADRAO, horarios_livres
+from .selectors import PASSO_PADRAO, dias_com_atendimento, horarios_livres
 from .serializers import (
     AvailabilityExceptionSerializer,
     AvailabilitySerializer,
@@ -55,6 +55,7 @@ from .serializers import (
     BookingWithTokenSerializer,
     InicioComFusoField,
     RecusaSerializer,
+    SlotDaysSerializer,
     SlotsSerializer,
 )
 from .services import cancelar_reserva, criar_reserva, remarcar_reserva
@@ -84,6 +85,17 @@ def _data(request: Request, nome: str) -> date | None:
         raise serializers.ValidationError({nome: "Use uma data AAAA-MM-DD."}) from None
 
 
+def _id_param(request: Request, nome: str) -> int | None:
+    """Id numérico do query param: ausente ou vazio é `None`; "0" é um id (filtra e não acha).
+    Só dígitos ASCII: `isdigit()` aceita "²", que `int()` recusa."""
+    valor = request.query_params.get(nome)
+    if valor is None or valor == "":
+        return None
+    if not (valor.isascii() and valor.isdigit()):
+        raise serializers.ValidationError({nome: "Informe o id."})
+    return int(valor)
+
+
 class AgendaViewSet(viewsets.ModelViewSet[Any]):
     permission_classes = [OwnerOrProfessional]
     lookup_value_regex = r"\d+"
@@ -102,11 +114,9 @@ class AgendaViewSet(viewsets.ModelViewSet[Any]):
         if not is_owner(self.request.user):
             # Profissional: só a própria agenda (conta sem profissional ligado não vê nada).
             queryset = queryset.filter(professional__user=self.request.user)
-        professional = self.request.query_params.get("professional")
-        if professional:
-            if not professional.isdigit():
-                raise serializers.ValidationError({"professional": "Informe o id."})
-            queryset = queryset.filter(professional_id=int(professional))
+        professional = _id_param(self.request, "professional")
+        if professional is not None:
+            queryset = queryset.filter(professional_id=professional)
         return queryset
 
     def _confere_agenda(self, professional: Professional) -> None:
@@ -189,14 +199,14 @@ class SlotsView(APIView):
 
     def get(self, request: Request) -> Response:
         tenant = tenant_or_404()
-        service = self._service(request)
+        service = _service(request)
         day = _data(request, "day")
         if day is None:
             raise serializers.ValidationError({"day": "Informe o dia, AAAA-MM-DD."})
         fuso = tenant.tzinfo
         slots = sorted(
             (slot.inicio, slot.fim, professional.pk)
-            for professional in self._profissionais(request, service)
+            for professional in _profissionais(request, service)
             for slot in horarios_livres(professional, service, day)
         )
         return Response(
@@ -215,30 +225,67 @@ class SlotsView(APIView):
             }
         )
 
-    def _service(self, request: Request) -> Service:
-        valor = request.query_params.get("service", "")
-        if not valor.isdigit():
-            raise serializers.ValidationError({"service": "Informe o id do serviço."})
-        service: Service | None = Service.objects.filter(pk=int(valor), is_active=True).first()
-        if service is None:
-            raise serializers.ValidationError({"service": "Serviço não encontrado."})
-        return service
 
-    def _profissionais(self, request: Request, service: Service) -> list[Professional]:
-        # Serviço sem restrição: qualquer profissional ativo; restrito: só os apontados.
-        elegiveis = Professional.objects.filter(is_active=True)
-        if service.professionals.exists():
-            elegiveis = elegiveis.filter(services=service)
-        valor = request.query_params.get("professional")
-        if valor:
-            if not valor.isdigit():
-                raise serializers.ValidationError({"professional": "Informe o id."})
-            elegiveis = elegiveis.filter(pk=int(valor))
-            if not elegiveis.exists():
-                raise serializers.ValidationError(
-                    {"professional": "Profissional não encontrado ou não atende este serviço."}
-                )
-        return list(elegiveis.select_related("tenant"))
+def _service(request: Request) -> Service:
+    valor = request.query_params.get("service", "")
+    if not (valor.isascii() and valor.isdigit()):
+        raise serializers.ValidationError({"service": "Informe o id do serviço."})
+    service: Service | None = Service.objects.filter(pk=int(valor), is_active=True).first()
+    if service is None:
+        raise serializers.ValidationError({"service": "Serviço não encontrado."})
+    return service
+
+
+def _profissionais(request: Request, service: Service) -> list[Professional]:
+    # Serviço sem restrição: qualquer profissional ativo; restrito: só os apontados.
+    elegiveis = Professional.objects.filter(is_active=True)
+    if service.professionals.exists():
+        elegiveis = elegiveis.filter(services=service)
+    professional = _id_param(request, "professional")
+    if professional is not None:
+        elegiveis = elegiveis.filter(pk=professional)
+        if not elegiveis.exists():
+            raise serializers.ValidationError(
+                {"professional": "Profissional não encontrado ou não atende este serviço."}
+            )
+    return list(elegiveis.select_related("tenant"))
+
+
+@extend_schema(
+    summary="Dias com atendimento (público)",
+    description=(
+        "Os dias, de hoje (no fuso da barbearia) até o fim do horizonte, em que algum dos "
+        "profissionais que atendem o serviço tem janela na agenda (semana padrão e exceções, "
+        'dia fechado fora). Diz "há atendimento nesse dia", não "há vaga": reservas, '
+        "antecedência mínima e o fim do dia de hoje não entram; use `GET /slots` para os "
+        "horários livres. Sem `professional`, todos os que atendem o serviço."
+    ),
+    parameters=[SERVICE_PARAM, PROFESSIONAL_PARAM],
+    responses=SlotDaysSerializer,
+    auth=[],
+)
+class SlotDaysView(APIView):
+    """`GET /slots/days?service=&professional=` (issue #40): quais dias o seletor habilita.
+
+    Só olha a agenda (`dias_com_atendimento`), nunca `horarios_livres`: é "há atendimento",
+    não "há vaga".
+    """
+
+    permission_classes = [AllowAny]
+
+    def get(self, request: Request) -> Response:
+        tenant = tenant_or_404()
+        service = _service(request)
+        profissionais = _profissionais(request, service)
+        hoje = datetime.now(tenant.tzinfo).date()
+        dias = dias_com_atendimento(profissionais, hoje, tenant.booking_horizon_days)
+        return Response(
+            {
+                "timezone": tenant.timezone,
+                "horizon_days": tenant.booking_horizon_days,
+                "days": [dia.isoformat() for dia in dias],
+            }
+        )
 
 
 # --- reserva (#16) ---------------------------------------------------------------------------
@@ -506,12 +553,9 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
             queryset = queryset.filter(slot__startswith__gte=inicio)
         if fim is not None:
             queryset = queryset.filter(slot__startswith__lt=fim)
-        professional = request.query_params.get("professional")
-        if professional is not None and professional != "":
-            # Só dígitos ASCII: `isdigit()` aceita "²", que `int()` recusa. "0" filtra (vem vazio).
-            if not (professional.isascii() and professional.isdigit()):
-                raise serializers.ValidationError({"professional": "Informe o id."})
-            queryset = queryset.filter(professional_id=int(professional))
+        professional = _id_param(request, "professional")
+        if professional is not None:
+            queryset = queryset.filter(professional_id=professional)
         situacao = request.query_params.get("status")
         if situacao:
             if situacao not in BookingStatus.values:

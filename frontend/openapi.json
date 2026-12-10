@@ -1822,6 +1822,47 @@
                 }
             }
         },
+        "/api/v1/slots/days": {
+            "get": {
+                "operationId": "slots_days_retrieve",
+                "description": "Os dias, de hoje (no fuso da barbearia) até o fim do horizonte, em que algum dos profissionais que atendem o serviço tem janela na agenda (semana padrão e exceções, dia fechado fora). Diz \"há atendimento nesse dia\", não \"há vaga\": reservas, antecedência mínima e o fim do dia de hoje não entram; use `GET /slots` para os horários livres. Sem `professional`, todos os que atendem o serviço.",
+                "summary": "Dias com atendimento (público)",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "professional",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Só a agenda deste profissional."
+                    },
+                    {
+                        "in": "query",
+                        "name": "service",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Id do serviço.",
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "slots"
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SlotDays"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/api/v1/tenant": {
             "get": {
                 "operationId": "tenant_retrieve",
@@ -2535,6 +2576,30 @@
                     "end",
                     "professional",
                     "start"
+                ]
+            },
+            "SlotDays": {
+                "type": "object",
+                "description": "Resposta de `GET /slots/days` (#40): só leitura, montada pela view.",
+                "properties": {
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "horizon_days": {
+                        "type": "integer"
+                    },
+                    "days": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "format": "date"
+                        }
+                    }
+                },
+                "required": [
+                    "days",
+                    "horizon_days",
+                    "timezone"
                 ]
             },
             "Slots": {

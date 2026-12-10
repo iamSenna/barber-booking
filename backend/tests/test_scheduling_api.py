@@ -248,3 +248,11 @@ def test_profissional_de_outra_barbearia_nao_existe_aqui(
     with tenant_context(dhalsim.tenant):
         assert not Availability.objects.exists()
         assert not AvailabilityException.objects.exists()
+
+
+def test_filtro_professional_da_agenda_recusa_digito_nao_ascii(dono_ryu: User) -> None:
+    api = Api(RYU, dono_ryu)
+
+    assert api.get(f"{AVAILABILITIES}?professional=%C2%B2").status_code == 400
+    # "0" filtra (nenhuma agenda), não vira "sem filtro".
+    assert ids(api.get(f"{AVAILABILITIES}?professional=0")) == []
