@@ -2,10 +2,10 @@ import { createContext, useContext } from "react";
 
 import type { User } from "../api/client";
 
-export type SessionStatus = "loading" | "ready" | "error";
+export type SessionStatus = "idle" | "loading" | "ready" | "error";
 
 export interface Session {
-  /** `loading` até o primeiro `GET /auth/me`; `error` quando ele falhou (não é "sem sessão"). */
+  /** `idle` até alguém (o `SessionGate`) pedir a sessão; `loading` até o primeiro `GET /auth/me`; `error` quando ele falhou (não é "sem sessão"). */
   status: SessionStatus;
   /** Conta logada, ou `null` sem sessão. Só vale com `status === "ready"`. */
   user: User | null;

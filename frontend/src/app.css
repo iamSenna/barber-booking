@@ -321,3 +321,142 @@
 .alert p {
   margin: 0 0 8px;
 }
+
+/* --- painel da equipe (#18 parte A) ---------------------------------------------------- */
+
+.painel__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space);
+  margin-bottom: var(--space);
+}
+
+.painel__header h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.painel__header p {
+  margin: 2px 0 0;
+}
+
+.agenda__toolbar {
+  display: grid;
+  gap: var(--space);
+  margin-bottom: var(--space);
+}
+
+.agenda__nav {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.field select {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+  background: var(--color-bg);
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+  overflow: hidden;
+}
+
+.segmented button {
+  padding: 10px;
+  border: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.segmented .segmented__on {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-weight: 600;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agenda__day h2 {
+  margin: var(--space) 0 8px;
+  font-size: 0.9375rem;
+  text-transform: capitalize;
+}
+
+.agenda__list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.entry__time {
+  font-variant-numeric: tabular-nums;
+}
+
+.entry__time small,
+.entry__main small {
+  font-weight: 400;
+}
+
+.entry__main {
+  overflow-wrap: anywhere;
+}
+
+.entry .status {
+  grid-column: 2;
+  justify-self: start;
+  margin: 0;
+}
+
+.entry--compact {
+  padding: 8px 12px;
+  font-size: 0.9375rem;
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.5);
+}
+
+.modal__sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: 90dvh;
+  overflow-y: auto;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}

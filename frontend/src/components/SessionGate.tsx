@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { useSession } from "../auth/session-context";
 import type { User } from "../api/client";
@@ -8,7 +8,11 @@ import type { User } from "../api/client";
 export function SessionGate({ children }: { children: (user: User | null) => ReactNode }) {
   const { status, user, refresh } = useSession();
 
-  if (status === "loading") return <p className="muted">Carregando…</p>;
+  useEffect(() => {
+    if (status === "idle") void refresh();
+  }, [status, refresh]);
+
+  if (status === "idle" || status === "loading") return <p className="muted">Carregando…</p>;
   if (status === "error") {
     return (
       <section className="card">

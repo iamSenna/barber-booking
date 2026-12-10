@@ -13,13 +13,17 @@ interface State {
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<State>({ status: "loading", user: null });
+  const [state, setState] = useState<State>({ status: "idle", user: null });
   // Cada mudança de sessão (login, logout, releitura) avança a geração; uma resposta de
   // `GET /auth/me` disparada antes não sobrescreve o que veio depois.
   const generation = useRef(0);
+  // Só lê a sessão quando uma tela pede (o painel): `/` e `/r/:token` não chamam `/auth/me`.
+  const requested = useRef(false);
 
   const refresh = useCallback(async () => {
+    requested.current = true;
     const mine = ++generation.current;
+    setState((prev) => (prev.status === "idle" ? { status: "loading", user: null } : prev));
     let next: State;
     try {
       const { data, response } = await api.GET("/api/v1/auth/me");
@@ -35,10 +39,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
-    // Outra aba entrou ou saiu no mesmo host: ao voltar para esta, relê a sessão.
+    // Outra aba entrou ou saiu no mesmo host: ao voltar para esta, relê a sessão (só se
+    // ela já foi lida alguma vez e se a pessoa ainda está no painel: quem saiu para `/` ou
+    // `/r/:token` não gera `GET /auth/me` ao voltar para a aba).
     const onVisible = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState !== "visible" || !requested.current) return;
+      if (!window.location.pathname.startsWith("/painel")) return;
+      void refresh();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);

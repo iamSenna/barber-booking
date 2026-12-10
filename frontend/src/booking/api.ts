@@ -57,7 +57,7 @@ function failure(response: Response, error: unknown): ApiFailure {
 
 /** Uma chamada da API que, em vez de `{data, error}`, resolve com o dado ou rejeita com
  *  `ApiFailure` (falha de rede e timeout viram `NETWORK_ERROR`). */
-async function call<T>(
+export async function call<T>(
   request: () => Promise<{ data?: T; error?: unknown; response: Response }>,
 ): Promise<T> {
   let result: { data?: T; error?: unknown; response: Response };
