@@ -76,6 +76,14 @@ class SlotsSerializer(serializers.Serializer[Any]):
     slots = SlotSerializer(many=True)
 
 
+class SlotDaysSerializer(serializers.Serializer[Any]):
+    """Resposta de `GET /slots/days` (#40): só leitura, montada pela view."""
+
+    timezone = serializers.CharField()
+    horizon_days = serializers.IntegerField()
+    days = serializers.ListField(child=serializers.DateField())
+
+
 # --- reserva (#16) ---------------------------------------------------------------------------
 
 

@@ -7,6 +7,7 @@ Roda dentro do tenant do profissional (a view já está nele; task e comando usa
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any, NamedTuple
 
@@ -52,21 +53,64 @@ def janelas_do_dia(professional: Professional, data: date) -> list[Janela]:
     ocorrência). Uma janela que encolheria a nada é descartada.
     """
     excecoes = list(AvailabilityException.objects.filter(professional=professional, date=data))
+    semana = (
+        []
+        if excecoes
+        else list(Availability.objects.filter(professional=professional, weekday=data.weekday()))
+    )
+    return _janelas(data, professional.tenant.tzinfo, excecoes, semana)
+
+
+def _janelas(
+    data: date,
+    fuso: tzinfo,
+    excecoes: Sequence[AvailabilityException],
+    semana: Sequence[Availability],
+) -> list[Janela]:
+    """Regra pura de `janelas_do_dia`: `excecoes` são as da data, `semana` as do weekday dela
+    (só olhada se não há exceção). Não consulta o banco."""
     if any(excecao.is_closed for excecao in excecoes):
         return []
-    if excecoes:
-        pares = windows_of(excecoes)
-    else:
-        pares = windows_of(
-            Availability.objects.filter(professional=professional, weekday=data.weekday())
-        )
-    fuso = professional.tenant.tzinfo
+    pares = windows_of(excecoes if excecoes else semana)
     janelas: list[Janela] = []
     for start, end in pares:
         janela = Janela(_em_utc(data, start, fuso), _em_utc(data, end, fuso))
         if janela.fim > janela.inicio:
             janelas.append(janela)
     return sorted(janelas)
+
+
+def dias_com_atendimento(
+    profissionais: Sequence[Professional], primeiro: date, quantos: int
+) -> list[date]:
+    """Datas de `primeiro` por `quantos` dias em que algum profissional tem janela (mesma regra
+    de `janelas_do_dia`). Não olha reservas: é "há atendimento", não "há vaga". Carrega a
+    agenda dos profissionais uma vez, em duas consultas."""
+    if not profissionais or quantos < 1:
+        return []
+    ultimo = primeiro + timedelta(days=quantos - 1)
+    semanas: dict[tuple[int, int], list[Availability]] = {}
+    for janela in Availability.objects.filter(professional__in=profissionais):
+        semanas.setdefault((janela.professional_id, janela.weekday), []).append(janela)
+    excecoes: dict[tuple[int, date], list[AvailabilityException]] = {}
+    for excecao in AvailabilityException.objects.filter(
+        professional__in=profissionais, date__gte=primeiro, date__lte=ultimo
+    ):
+        excecoes.setdefault((excecao.professional_id, excecao.date), []).append(excecao)
+    dias: list[date] = []
+    for i in range(quantos):
+        dia = primeiro + timedelta(days=i)
+        if any(
+            _janelas(
+                dia,
+                p.tenant.tzinfo,
+                excecoes.get((p.pk, dia), []),
+                semanas.get((p.pk, dia.weekday()), []),
+            )
+            for p in profissionais
+        ):
+            dias.append(dia)
+    return dias
 
 
 def _em_utc(data: date, hora: time, fuso: tzinfo) -> datetime:

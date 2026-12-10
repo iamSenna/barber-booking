@@ -460,3 +460,119 @@
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
+
+.day--closed {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: var(--color-surface);
+}
+
+/* --- painel: bloqueios, disponibilidade e catálogo (#18 parte B) --------------------------- */
+
+.agenda__closures {
+  margin-bottom: 8px;
+}
+
+.closure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border: 1px dashed var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+  background: var(--color-surface);
+}
+
+.closure--off {
+  opacity: 0.65;
+}
+
+.closure__text {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.closure__error,
+.closure .form {
+  flex: 1 1 100%;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.row--buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.field input[type="checkbox"] {
+  width: auto;
+}
+
+.field__error {
+  color: var(--color-danger);
+}
+
+.checks {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+}
+
+.checks legend {
+  padding: 0 4px;
+}
+
+.catalog__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: var(--space);
+}
+
+.catalog__head h2 {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: var(--space);
+  border-bottom: 1px solid var(--color-border);
+  overflow-x: auto;
+}
+
+.tabs button {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.tabs .tabs__on {
+  border-bottom-color: var(--color-primary);
+  font-weight: 600;
+}
+
+.field input[type="time"],
+.field input[type="date"],
+.field input[type="number"] {
+  min-width: 0;
+}

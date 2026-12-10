@@ -420,6 +420,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/slots/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dias com atendimento (público)
+         * @description Os dias, de hoje (no fuso da barbearia) até o fim do horizonte, em que algum dos profissionais que atendem o serviço tem janela na agenda (semana padrão e exceções, dia fechado fora). Diz "há atendimento nesse dia", não "há vaga": reservas, antecedência mínima e o fim do dia de hoje não entram; use `GET /slots` para os horários livres. Sem `professional`, todos os que atendem o serviço.
+         */
+        get: operations["slots_days_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenant": {
         parameters: {
             query?: never;
@@ -769,6 +789,12 @@ export interface components {
             end: string;
             /** @description Profissional que atende nesse horário. */
             professional: number;
+        };
+        /** @description Resposta de `GET /slots/days` (#40): só leitura, montada pela view. */
+        SlotDays: {
+            timezone: string;
+            horizon_days: number;
+            days: string[];
         };
         /** @description Resposta de `GET /slots` (#15): só leitura, montada pela view. */
         Slots: {
@@ -1912,6 +1938,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Slots"];
+                };
+            };
+        };
+    };
+    slots_days_retrieve: {
+        parameters: {
+            query: {
+                /** @description Só a agenda deste profissional. */
+                professional?: number;
+                /** @description Id do serviço. */
+                service: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlotDays"];
                 };
             };
         };
