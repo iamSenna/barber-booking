@@ -1,6 +1,9 @@
 """Issue #5: conta por barbearia, login por telefone no tenant do host, sessão presa ao host."""
 
+import logging
 import os
+import time as time_module
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -11,8 +14,10 @@ from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import Client
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from accounts.models import Role, User
+from accounts.views import LoginThrottle
 from tenants import tenant_context
 from tenants.models import Tenant
 
@@ -317,6 +322,60 @@ def test_login_tem_limite_por_ip(conta_ryu: User, client: Client) -> None:
     bloqueado = login(client, "ryu.localhost")
     assert bloqueado.status_code == 429
     assert "Retry-After" in bloqueado.headers
+
+
+@pytest.mark.django_db
+def test_login_limite_conta_com_incr_atomico(conta_ryu: User, client: Client) -> None:
+    """A chave da janela guarda um inteiro incrementado (`INCR`), não a lista de carimbos do
+    `SimpleRateThrottle`: tentativas simultâneas não leem a mesma contagem velha."""
+    antes = int(time_module.time() // 60)
+    for _ in range(3):
+        assert login(client, "ryu.localhost", password="errada-1234").status_code == 400  # noqa: S106
+    # A janela (minuto) pode virar durante o teste: aceita a de antes ou a de depois.
+    janelas = {antes, int(time_module.time() // 60)}
+    contagens = {j: cache.get(f"throttle_auth.login_127.0.0.1:{j}") for j in janelas}
+    assert sum(c or 0 for c in contagens.values()) == 3 and all(
+        isinstance(c, int) for c in contagens.values() if c is not None
+    )
+    chave = next(f"throttle_auth.login_127.0.0.1:{j}" for j, c in contagens.items() if c)
+    redis = cache._cache.get_client(chave)  # type: ignore[attr-defined]
+    assert 0 < redis.ttl(cache.make_key(chave)) <= 61
+
+
+def test_login_tentativas_simultaneas_nao_passam_do_limite() -> None:
+    """Pedidos paralelos na borda do limite: o `INCR` dá a cada um uma contagem distinta, então
+    exatamente `num_requests` passam, sem o ler-e-gravar da lista de carimbos (issue #33)."""
+    throttle = LoginThrottle()
+    chave = "throttle_auth.login_teste-paralelo:0"
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        contagens = list(pool.map(lambda _: throttle._contar(chave), range(30)))
+    assert sorted(contagens) == list(range(1, 31))
+    assert sum(c <= throttle.num_requests for c in contagens) == throttle.num_requests
+    redis = cache._cache.get_client(chave)  # type: ignore[attr-defined]
+    assert 0 < redis.ttl(cache.make_key(chave)) <= 61
+
+
+class _RedisFora:
+    def add(self, *args: Any, **kwargs: Any) -> bool:
+        raise RedisConnectionError("fora do ar")
+
+    incr = add
+
+
+@pytest.mark.django_db
+def test_login_sem_redis_segue_e_avisa(
+    conta_ryu: User,
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Redis fora: o login continua (senha certa 200, errada 400) e fica um aviso no log,
+    em vez de 500."""
+    monkeypatch.setattr(LoginThrottle, "cache", _RedisFora())
+    with caplog.at_level(logging.WARNING, logger="core.throttling"):
+        assert login(client, "ryu.localhost").status_code == 200
+        assert login(client, "ryu.localhost", password="errada-1234").status_code == 400  # noqa: S106
+    assert "sem Redis" in caplog.text
 
 
 @pytest.mark.django_db

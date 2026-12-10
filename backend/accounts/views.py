@@ -10,8 +10,9 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
+
+from core.throttling import ThrottlePorJanela
 
 from .models import User
 from .serializers import DetailSerializer, LoginSerializer, UserSerializer
@@ -30,10 +31,13 @@ class CsrfView(APIView):
         return Response({"detail": "ok"})
 
 
-class LoginThrottle(AnonRateThrottle):
+class LoginThrottle(ThrottlePorJanela):
     """Limite por IP nas tentativas de login (cada tentativa custa um hash argon2)."""
 
     scope = "auth.login"
+
+    def get_cache_key(self, request: Request, view: APIView) -> str:
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
 
 
 class LoginView(APIView):

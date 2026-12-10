@@ -581,7 +581,7 @@ def test_sem_redis_o_limite_deixa_passar_e_avisa(
     """Redis fora: a reserva continua (o banco já impede duplicidade) e fica um aviso no log
     (decisão de 05/12), em vez de 500 ou 503 para todo mundo."""
     monkeypatch.setattr(views._ThrottleDeReserva, "cache", _RedisFora())
-    with caplog.at_level(logging.WARNING, logger="scheduling.views"):
+    with caplog.at_level(logging.WARNING, logger="core.throttling"):
         resposta = Api(RYU).post(BOOKINGS, pedido(guile, corte))
     assert resposta.status_code == 201, resposta.content
     assert "sem Redis" in caplog.text

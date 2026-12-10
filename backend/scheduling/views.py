@@ -6,7 +6,6 @@ sessão, e do cliente pelo token assinado da própria reserva (ADR 0005). Nenhum
 `Booking`: tudo passa por `scheduling.services`.
 """
 
-import logging
 from datetime import date
 from typing import Any, NoReturn
 
@@ -20,20 +19,20 @@ from drf_spectacular.utils import (
     extend_schema,
     extend_schema_view,
 )
-from redis.exceptions import RedisError
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
+from rest_framework.throttling import BaseThrottle
 from rest_framework.views import APIView
 
 from accounts.models import Role
 from accounts.permissions import has_role, is_owner
 from catalog.models import Professional, Service
 from core.serializers import DetailSerializer
+from core.throttling import ThrottlePorJanela
 from tenants.views import tenant_or_404
 
 from .exceptions import ReservaRecusada
@@ -52,8 +51,6 @@ from .serializers import (
 )
 from .services import cancelar_reserva, criar_reserva, remarcar_reserva
 from .tokens import TokenInvalido, reserva_do_token, token_da_reserva
-
-logger = logging.getLogger(__name__)
 
 PROFESSIONAL_PARAM = OpenApiParameter(
     "professional", int, description="Só a agenda deste profissional."
@@ -260,51 +257,12 @@ def _equipe(request: Request) -> bool:
     return has_role(request.user, Role.OWNER, Role.PROFESSIONAL)
 
 
-class _ThrottleDeReserva(SimpleRateThrottle):
+class _ThrottleDeReserva(ThrottlePorJanela):
     """Limites da criação pública de reserva (ADR 0005, item 5). Dono e profissional logados
-    (painel) ficam fora: o limite é para quem não provou nada ainda.
+    (painel) ficam fora: o limite é para quem não provou nada ainda."""
 
-    Conta por janela fixa com `INCR` no Redis (`cache.add` + `cache.incr`), que é atômico:
-    pedidos simultâneos na borda do limite não passam dele, como passariam com o ler-e-gravar
-    da lista de carimbos do `SimpleRateThrottle`. A chave leva o número da janela, então o
-    `Retry-After` é o que falta para a janela virar, sem ler TTL.
-
-    Com o Redis fora do ar o limite deixa passar e registra um aviso (decisão de 05/12): a
-    reserva continua, porque o lock do profissional e a constraint do banco já impedem a
-    duplicidade; recusar com 503 pararia toda a barbearia por causa do cache.
-    """
-
-    num_requests: int  # os dois vêm do `parse_rate` no `__init__` (os stubs não os declaram)
-    duration: int
-    espera: float = 0.0
-
-    def allow_request(self, request: Request, view: APIView) -> bool:
-        if _equipe(request) or self.rate is None:
-            return True
-        chave = self.get_cache_key(request, view)
-        if chave is None:
-            return True
-        janela, decorrido = divmod(self.timer(), self.duration)
-        self.espera = self.duration - decorrido
-        try:
-            contagem = self._contar(f"{chave}:{int(janela)}")
-        except RedisError:
-            logger.warning("limite %s sem Redis: pedido liberado sem contar", self.scope)
-            return True
-        return contagem <= self.num_requests
-
-    def _contar(self, chave: str) -> int:
-        """`INCR` da janela atual, criando a chave com validade quando ainda não existe."""
-        validade = int(self.duration) + 1
-        self.cache.add(chave, 0, timeout=validade)
-        try:
-            return int(self.cache.incr(chave))
-        except ValueError:  # a chave expirou entre o `add` e o `incr` (janela virando)
-            self.cache.add(chave, 0, timeout=validade)
-            return int(self.cache.incr(chave))
-
-    def wait(self) -> float:
-        return self.espera
+    def isento(self, request: Request, view: APIView) -> bool:
+        return _equipe(request)
 
 
 class BookingIpThrottle(_ThrottleDeReserva):
