@@ -1,0 +1,56 @@
+# Proxy de hml/prod (ADR 0004): serve a SPA e repassa /api, /admin e /static para a api.
+# Só o cloudflared chega aqui; o TLS termina no Cloudflare, então nada de HTTPS local.
+#
+# Log de acesso em JSON com o token da reserva redigido: `/api/v1/bookings/r/<token>` e a
+# rota `/r/<token>` da SPA são a chave do cliente (docs/repo-publico.md). Cookie, Referer e
+# Authorization saem do log pelo mesmo motivo.
+{
+	admin off
+	auto_https off
+	servers {
+		# O cloudflared está na rede do compose: confiar nele mantém o X-Forwarded-For que
+		# o Cloudflare montou (IP real do cliente) e só acrescenta o salto do cloudflared.
+		# Com isso a api lê o cliente com NUM_PROXIES=2 (Cloudflare + cloudflared).
+		trusted_proxies static private_ranges
+	}
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp (/(api/v1/bookings/)?r/)[^/?#]+ ${1}<redigido>
+				request>headers>Cookie delete
+				request>headers>Referer delete
+				request>headers>Authorization delete
+				resp_headers>Set-Cookie delete
+			}
+		}
+	}
+}
+
+:80 {
+	encode zstd gzip
+
+	# Health do próprio proxy, para o compose; o da aplicação é /api/v1/health.
+	handle /caddy-health {
+		respond "ok" 200
+	}
+
+	@api path /api/* /admin /admin/* /static/*
+	handle @api {
+		reverse_proxy api:8000 {
+			# A conexão cloudflared → caddy é http; o cliente chegou ao Cloudflare em https.
+			header_up X-Forwarded-Proto https
+		}
+	}
+
+	# SPA: arquivos com hash em /assets ficam um ano no cache; o index nunca.
+	handle {
+		root * /srv/web
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header /index.html Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -83,12 +83,26 @@ As portas só ficam expostas em `127.0.0.1`. Os valores padrão servem para dev 
 
 Em prod, além das variáveis acima: `TENANT_BASE_DOMAINS` recebe o domínio real (`<dominio>`), `DJANGO_ALLOWED_HOSTS` precisa ser definida (sem padrão: vazia, toda requisição dá 400), `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECURE_HSTS_SECONDS` (padrão `3600`), `DJANGO_SECURE_HSTS_PRELOAD` (padrão `0`), `DJANGO_API_DOCS_ENABLED` (padrão `0`, esconde schema e docs) e `DJANGO_CONN_MAX_AGE` (padrão `0`, porque a api fala com o PgBouncer em `transaction` pooling, ADR 0004; cursores do lado do servidor ficam desligados pelo mesmo motivo).
 
+## hml e prod
+
+Fora do dev, tudo roda em containers na mesma VM (ADR 0004, #20): `infra/compose.yaml` é
+um só e cada ambiente é um projeto compose com seu arquivo de variáveis fora do git
+(`infra/hml.env`, `infra/prod.env`; exemplo em `infra/hml.env.example`). A entrada é só pelo
+Cloudflare Tunnel, nada é publicado no host; Caddy serve a SPA e faz proxy para a api
+(gunicorn, logs JSON com o token de reserva redigido); PgBouncer é o único que fala com o
+Postgres; RabbitMQ é o broker do Celery (filas quorum, acks tardios, fila morta); Redis só
+cache, locks e rate limit; um container faz o `pg_dump` noturno criptografado para o R2. As
+imagens saem do GHCR pelo workflow `Imagens` (`sha-<7>` na main, `vX.Y.Z` nas tags) e o
+deploy é `make deploy ENV=hml TAG=v0.2.0`. Passo a passo, variáveis, backup e restore em
+[`infra/README.md`](infra/README.md).
+
 ## CI
 
 Todo PR para a `main` roda o workflow `.github/workflows/ci.yml`:
 
 - `backend`: ruff (lint e formatação), mypy e pytest com Postgres 16 e Redis 7; o pytest inclui a geração do OpenAPI sem warnings, a comparação com `frontend/openapi.json` e o `check --deploy` das settings de prod
 - `frontend`: `npm ci`, lint (eslint), typecheck (`tsc -b`) e build (Vite) com Node 24
+- `infra`: `docker compose config` com o exemplo de ambiente, sintaxe dos scripts e build das três imagens (api, web com `caddy validate`, backup), sem publicar
 - `gitleaks`: procura segredos no histórico inteiro
 - `autoria`: autor e committer de cada commit do PR precisam estar em `.github/allowed-authors.txt`
 

@@ -1,0 +1,6 @@
+# Contexto de build da imagem web (frontend/Dockerfile) é a raiz: só entra o necessário.
+*
+!frontend/
+!infra/caddy/
+frontend/node_modules/
+frontend/dist/
