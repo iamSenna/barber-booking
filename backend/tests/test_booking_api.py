@@ -650,6 +650,9 @@ def test_lista_filtra_ordena_e_exige_fuso(
     assert [r["id"] for r in canceladas["results"]] == [cedo["id"]]
     assert dono.get(f"{BOOKINGS}?status=xis").status_code == 400
     assert dono.get(f"{BOOKINGS}?professional=abc").status_code == 400
+    assert dono.get(f"{BOOKINGS}?professional=%C2%B2").status_code == 400  # "²" passa no isdigit
+    assert dono.get(f"{BOOKINGS}?professional=0").json()["results"] == []
+    assert dono.get(f"{BOOKINGS}?professional=").json()["count"] == 2
     sem_fuso = proxima_segunda().replace(tzinfo=None).isoformat()
     assert dono.get(f"{BOOKINGS}?from={sem_fuso}").status_code == 400
     assert dono.get(f"{BOOKINGS}?to={proxima_segunda().date().isoformat()}").status_code == 400
