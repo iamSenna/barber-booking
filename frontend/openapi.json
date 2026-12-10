@@ -175,6 +175,106 @@
             }
         },
         "/api/v1/bookings": {
+            "get": {
+                "operationId": "bookings_list",
+                "description": "Só pela sessão de equipe; o token do cliente não vale aqui. Ordenada pelo início. `from` (inclusive) e `to` (exclusive) são obrigatórios, ISO 8601 com fuso (sem um deles ou sem fuso: 400). Paginada (50 por página). Sem `token`: ele só vem no detalhe.",
+                "summary": "Listar reservas (dono: todas; profissional: da própria agenda)",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "from",
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        },
+                        "description": "Reservas que começam a partir deste instante (inclusive), ISO 8601 com fuso.",
+                        "required": true
+                    },
+                    {
+                        "name": "page",
+                        "required": false,
+                        "in": "query",
+                        "description": "Um número de página dentro do conjunto de resultados paginado.",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "professional",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Só a agenda deste profissional."
+                    },
+                    {
+                        "in": "query",
+                        "name": "status",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "cancelled",
+                                "confirmed",
+                                "done",
+                                "no_show",
+                                "pending_payment"
+                            ]
+                        },
+                        "description": "Só reservas nesta situação."
+                    },
+                    {
+                        "in": "query",
+                        "name": "to",
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        },
+                        "description": "Reservas que começam antes deste instante (exclusive), ISO 8601 com fuso.",
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "bookings"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaginatedBookingList"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": "Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`)."
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
             "post": {
                 "operationId": "bookings_create",
                 "description": "Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link \"meu horário\". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).",
@@ -282,6 +382,64 @@
                                 }
                             }
                         }
+                    }
+                }
+            }
+        },
+        "/api/v1/bookings/{id}": {
+            "get": {
+                "operationId": "bookings_retrieve",
+                "description": "O `token` é o mesmo do link \"meu horário\" que o POST devolveu, para a equipe reenviar o link ao cliente; se a reserva foi remarcada, ele abre a vigente (`rescheduled_to`). 404 fora da agenda do profissional.",
+                "summary": "Uma reserva com o token do link (dono: qualquer; profissional: da própria agenda)",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "bookings"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BookingWithToken"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
                     }
                 }
             }
@@ -2085,6 +2243,37 @@
                     "password",
                     "phone"
                 ]
+            },
+            "PaginatedBookingList": {
+                "type": "object",
+                "required": [
+                    "count",
+                    "results"
+                ],
+                "properties": {
+                    "count": {
+                        "type": "integer",
+                        "example": 123
+                    },
+                    "next": {
+                        "type": "string",
+                        "nullable": true,
+                        "format": "uri",
+                        "example": "http://api.example.org/accounts/?page=4"
+                    },
+                    "previous": {
+                        "type": "string",
+                        "nullable": true,
+                        "format": "uri",
+                        "example": "http://api.example.org/accounts/?page=2"
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Booking"
+                        }
+                    }
+                }
             },
             "PatchedAvailability": {
                 "type": "object",
