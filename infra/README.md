@@ -78,7 +78,25 @@ Na VM, com docker/podman + compose e o repositório clonado:
 Dia a dia: `make infra-ps`, `make infra-logs SVC=api`, `make infra-down` (para tudo, mantém
 volumes). Novo deploy é só `make deploy ENV=hml TAG=…` de novo; rollback é o mesmo comando
 com a tag anterior (migrations para trás não são automáticas: só avance com migrations
-reversíveis ou aditivas).
+reversíveis ou aditivas). O `deploy.sh` segura uma trava por ambiente
+(`infra/.deploy-<env>.lock`): um segundo deploy ao mesmo tempo falha na hora em vez de
+entrelaçar com o primeiro.
+
+### Trocar senhas depois da primeira subida
+
+`POSTGRES_PASSWORD` e `RABBITMQ_PASSWORD` só são lidas pelo postgres e pelo RabbitMQ na
+criação do volume; mudar o `.env` depois troca o que os clientes (PgBouncer, backup, api,
+worker) enviam, mas não o que o servidor guarda, e tudo para de autenticar. A ordem é
+servidor primeiro, clientes depois:
+
+1. Postgres: `docker compose … exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c
+   "ALTER USER <usuario> PASSWORD '<nova>'"`. Depois edite `POSTGRES_PASSWORD` no `.env` e
+   `docker compose … up -d pgbouncer backup api worker beat` (recria quem usa a senha).
+2. RabbitMQ: `docker compose … exec rabbitmq rabbitmqctl change_password <usuario> '<nova>'`,
+   edite `RABBITMQ_PASSWORD` e `docker compose … up -d api worker beat`.
+
+Entre o passo do servidor e o `up -d`, a aplicação fica sem banco ou sem broker por alguns
+segundos: faça fora do horário de atendimento.
 
 ## Logs
 
@@ -87,13 +105,16 @@ Tudo vai para stdout em JSON, uma linha por evento, e fica no journald/docker da
 `/r/<token>` da SPA) é a chave do cliente para a reserva, então nenhum log pode gravá-lo
 inteiro:
 
-- **caddy**: o filtro de log em `caddy/Caddyfile` reescreve `request>uri` para
+- **caddy**: o log de acesso é ligado dentro do site `:80` em `caddy/Caddyfile` (o bloco
+  global só cuida dos logs do próprio Caddy) e seu filtro reescreve `request>uri` para
   `/api/v1/bookings/r/<redigido>` e apaga `Cookie`, `Authorization`, `Referer` e
   `Set-Cookie`.
 - **api**: `core.logs.RedigeToken` é filtro em todo handler do Django (`LOGGING` em
-  `base.py`) e do gunicorn (`gunicorn.conf.py`, acesso e erro), e `core.logs.FormatadorJson`
-  redige o JSON pronto, traceback incluído. `backend/tests/test_operacao.py` prova a
-  redação, o formato de uma linha e que o filtro nunca descarta um registro.
+  `base.py`) e do gunicorn (`gunicorn.conf.py`, acesso e erro): redige a mensagem, o
+  traceback e o stack do registro, então também o formatador de texto do dev sai limpo.
+  `core.logs.FormatadorJson` redige cada campo antes de serializar.
+  `backend/tests/test_operacao.py` prova a redação nos dois formatadores, o JSON de uma linha
+  e que o filtro nunca descarta um registro.
 - **worker/beat**: o Celery não toma o logger raiz (`CELERY_WORKER_HIJACK_ROOT_LOGGER=False`),
   então os logs de task passam pelo mesmo `LOGGING`.
 
@@ -102,7 +123,8 @@ Ainda assim, antes de colar um log de ambiente real em issue ou PR, confira
 
 ## Filas (Celery)
 
-Broker RabbitMQ (`CELERY_BROKER_URL` montada pelo compose), sem result backend. Filas quorum
+Broker RabbitMQ (`CELERY_BROKER_URL` montada em `base.py` a partir de `RABBITMQ_*`, com as
+credenciais percent-encoded), sem result backend. Filas quorum
 duráveis `default`, `messaging` e `agent` (declaradas pelo worker a partir de
 `CELERY_TASK_QUEUES`), `acks_late`, `reject_on_worker_lost`, `prefetch 1`, limite de
 entregas (`CELERY_TASK_DELIVERY_LIMIT`, padrão 5) e, estourado o limite, a mensagem cai na
@@ -121,11 +143,16 @@ O container `backup` dorme até `BACKUP_HOUR_UTC` (padrão 6h UTC, 3h em Brasíl
 
 - Agora, fora de hora: `make backup ENV=hml`. Listar: `make backups ENV=hml`.
 - Restaurar: `make restore ENV=hml FILE=barber-20261210T060000Z.dump.age KEY=/caminho/da/chave`.
-  Para api, worker e beat, baixa o arquivo, decifra com a chave privada montada só nessa
-  execução, valida com `pg_restore --list`, restaura com `--clean --if-exists
-  --single-transaction` direto no postgres e sobe a aplicação de novo. Restaurar na hml um
-  backup da hml a cada release é o teste do backup: um backup que nunca foi restaurado não
-  existe.
+  Para api, worker e beat, baixa o arquivo, decifra com a chave privada (entra pelo stdin do
+  container, nunca fica na VM), valida com `pg_restore --list`, restaura com `--clean
+  --if-exists --single-transaction` direto no postgres e sobe a aplicação de novo, mesmo se o
+  restore falhar (o `make` termina com o status do restore). Restaurar na hml um backup da hml
+  a cada release é o teste do backup: um backup que nunca foi restaurado não existe.
+- O que o `age` garante é que o arquivo foi cifrado para a nossa chave, não quem o cifrou:
+  alguém com o token de escrita do R2 pode trocar um backup, e `pg_restore` executa o que
+  estiver no dump. Por isso o token só vale para o bucket do backup, o restore é manual e o
+  operador confere `make backups` (data e tamanho) antes de escolher o arquivo. Assinar os
+  backups fica para quando houver prod.
 
 ## O que a CI prova e o que só a hml prova
 

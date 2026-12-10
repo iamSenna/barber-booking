@@ -21,8 +21,16 @@ def redigir(texto: str) -> str:
     return TOKEN_NO_CAMINHO.sub(REDIGIDO, texto)
 
 
+_FORMATADOR_EXCECAO = logging.Formatter()
+
+
 class RedigeToken(logging.Filter):
-    """Troca o token pelo marcador na mensagem já interpolada; nunca descarta registro."""
+    """Troca o token pelo marcador no registro inteiro; nunca descarta registro.
+
+    Mensagem já interpolada, traceback e stack: o traceback vai pré-formatado em `exc_text`,
+    que todo `logging.Formatter` reaproveita em vez de formatar `exc_info` de novo, então o
+    formatador de texto (dev) sai redigido como o JSON (prod).
+    """
 
     def filter(self, record: logging.LogRecord) -> bool:
         mensagem = record.getMessage()
@@ -30,6 +38,12 @@ class RedigeToken(logging.Filter):
         if redigida != mensagem:
             record.msg = redigida
             record.args = ()
+        if record.exc_info and not record.exc_text:
+            record.exc_text = _FORMATADOR_EXCECAO.formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = redigir(record.exc_text)
+        if record.stack_info:
+            record.stack_info = redigir(record.stack_info)
         return True
 
 
@@ -47,7 +61,9 @@ class FormatadorJson(logging.Formatter):
         }
         # A redação é por campo, antes de serializar: feita no JSON pronto ela engoliria a
         # barra de escape de uma aspa (`\"`) colada ao token e quebraria a linha.
-        if record.exc_info:
+        if record.exc_text:
+            dados["exc_info"] = redigir(record.exc_text)
+        elif record.exc_info:
             dados["exc_info"] = redigir(self.formatException(record.exc_info))
         if record.stack_info:
             dados["stack_info"] = redigir(self.formatStack(record.stack_info))

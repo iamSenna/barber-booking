@@ -29,7 +29,13 @@ x-app-env: &app-env
   POSTGRES_USER: ${POSTGRES_USER:?}
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
   REDIS_URL: redis://redis:6379/0
-  CELERY_BROKER_URL: "amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672/${RABBITMQ_VHOST:-barber}"
+  # A URL do broker é montada em config/settings/base.py com as credenciais percent-encoded:
+  # senha com `/`, `@` ou `%` não quebra o parse do Kombu.
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USER: ${RABBITMQ_USER:?}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
+  RABBITMQ_VHOST: ${RABBITMQ_VHOST:-barber}
+  CELERY_TASK_DELIVERY_LIMIT: ${CELERY_TASK_DELIVERY_LIMIT:-5}
   AUTH_LOGIN_RATE: ${AUTH_LOGIN_RATE:-10/min}
   BOOKINGS_IP_RATE: ${BOOKINGS_IP_RATE:-20/min}
   BOOKINGS_PHONE_RATE: ${BOOKINGS_PHONE_RATE:-5/min}
@@ -210,6 +216,9 @@ services:
   # (config/settings/base.py); nada entra no backup.
   rabbitmq:
     image: docker.io/library/rabbitmq:4-alpine
+    # Nome de nó estável: o RabbitMQ guarda o estado em `rabbit@<hostname>` dentro do volume;
+    # recriar o container com outro hostname começaria um nó vazio e as filas sumiriam.
+    hostname: rabbitmq
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?}

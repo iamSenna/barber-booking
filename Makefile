@@ -61,10 +61,12 @@ backup:
 backups:
 	$(INFRA) exec backup sh -c 'rclone lsl "$$BACKUP_REMOTE"'
 
-# Restaura FILE= (nome em `make backups`) com a chave privada do age em KEY= (arquivo local,
-# montado só nesta execução). Para a aplicação antes e sobe de novo depois.
+# Restaura FILE= (nome em `make backups`) com a chave privada do age em KEY= (arquivo local).
+# A chave entra pelo stdin do container (um arquivo 0600 do operador não seria legível pelo
+# usuário postgres do container) e nunca toca o disco da VM fora dele. Para a aplicação antes
+# e sobe de novo depois, mesmo que o restore falhe; o status final é o do restore.
 restore:
 	@test -n "$(FILE)" -a -n "$(KEY)" || { echo "uso: make restore ENV=hml FILE=barber-….dump.age KEY=/caminho/age-key.txt"; exit 1; }
 	$(INFRA) stop api worker beat
-	$(INFRA) run --rm --no-deps -v "$(abspath $(KEY))":/run/age/key:ro -e BACKUP_AGE_IDENTITY=/run/age/key backup restore.sh $(FILE)
-	$(INFRA) up -d --wait api worker beat
+	$(INFRA) run --rm --no-deps -T -e BACKUP_AGE_IDENTITY=- backup restore.sh $(FILE) < "$(KEY)"; rc=$$?; \
+	$(INFRA) up -d --wait api worker beat; exit $$rc

@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from kombu import Exchange, Queue
 
@@ -214,12 +215,30 @@ LOGGING: dict[str, Any] = {
     "root": {"handlers": ["console"], "level": os.environ.get("DJANGO_LOG_LEVEL", "INFO")},
 }
 
+
 # Fila (ADR 0004): RabbitMQ, filas quorum duráveis `default`, `messaging` e `agent`, um
 # worker por fila (`celery -A config worker -Q default`), `acks_late` com prefetch 1 (uma
 # task longa não se perde quando o worker morre) e nenhum result backend: o estado de todo
 # job vive no Postgres. Depois de `x-delivery-limit` entregas a mensagem vai para a fila
 # `dead` (declarada em config.celery). Toda task é idempotente e recebe `tenant_id`.
-CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "amqp://barber:barber@rabbitmq:5672/barber")
+def _broker_url() -> str:
+    """`CELERY_BROKER_URL` pronta, ou montada de RABBITMQ_* com cada parte percent-encoded.
+
+    O compose de hml/prod passa as partes separadas (infra/compose.yaml): uma senha com `/`,
+    `@` ou `%` entraria crua na URL e o Kombu a leria como sintaxe.
+    """
+    pronta = os.environ.get("CELERY_BROKER_URL")
+    if pronta:
+        return pronta
+    usuario = quote(os.environ.get("RABBITMQ_USER", "barber"), safe="")
+    senha = quote(os.environ.get("RABBITMQ_PASSWORD", "barber"), safe="")
+    host = os.environ.get("RABBITMQ_HOST", "rabbitmq")
+    porta = os.environ.get("RABBITMQ_PORT", "5672")
+    vhost = quote(os.environ.get("RABBITMQ_VHOST", "barber"), safe="")
+    return f"amqp://{usuario}:{senha}@{host}:{porta}/{vhost}"
+
+
+CELERY_BROKER_URL = _broker_url()
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_BROKER_TRANSPORT_OPTIONS = {"confirm_publish": True}
 CELERY_RESULT_BACKEND = None

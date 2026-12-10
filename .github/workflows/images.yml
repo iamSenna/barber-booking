@@ -37,23 +37,45 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: login no GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      # Valores do GitHub entram como variáveis de ambiente, nunca interpolados no script:
+      # o nome de uma tag é dado de fora e não pode virar comando no runner.
       - name: tags
         id: tags
+        env:
+          OWNER: ${{ github.repository_owner }}
+          IMAGEM: ${{ matrix.imagem }}
+          SHA: ${{ github.sha }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          prefixo="ghcr.io/${{ github.repository_owner }}/barber-booking-${{ matrix.imagem }}"
-          prefixo="$(echo "$prefixo" | tr '[:upper:]' '[:lower:]')"
-          tags="$prefixo:sha-$(echo "${{ github.sha }}" | cut -c1-7)"
-          if [ "${{ github.ref_type }}" = "tag" ]; then tags="$tags $prefixo:${{ github.ref_name }}"; fi
-          if [ "${{ github.ref }}" = "refs/heads/main" ]; then tags="$tags $prefixo:main"; fi
+          prefixo="$(printf '%s' "ghcr.io/$OWNER/barber-booking-$IMAGEM" | tr '[:upper:]' '[:lower:]')"
+          tags="$prefixo:sha-${SHA:0:7}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            # Só vX.Y.Z (com sufixo opcional -algo): qualquer outro nome não publica.
+            if ! printf '%s' "$REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$'; then
+              echo "tag '$REF_NAME' fora do padrão vX.Y.Z; nada publicado"; exit 1
+            fi
+            tags="$tags $prefixo:$REF_NAME"
+          fi
+          if [ "$REF" = "refs/heads/main" ]; then tags="$tags $prefixo:main"; fi
           echo "lista=$tags" >> "$GITHUB_OUTPUT"
       - name: build
+        env:
+          TAGS: ${{ steps.tags.outputs.lista }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          CONTEXTO: ${{ matrix.contexto }}
         run: |
-          args=""
-          for t in ${{ steps.tags.outputs.lista }}; do args="$args -t $t"; done
-          docker build $args \
-            --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
-            --label org.opencontainers.image.revision=${{ github.sha }} \
-            -f ${{ matrix.dockerfile }} ${{ matrix.contexto }}
+          set --
+          for t in $TAGS; do set -- "$@" -t "$t"; done
+          docker build "$@" \
+            --label "org.opencontainers.image.source=https://github.com/$REPO" \
+            --label "org.opencontainers.image.revision=$SHA" \
+            -f "$DOCKERFILE" "$CONTEXTO"
       - name: push
+        env:
+          TAGS: ${{ steps.tags.outputs.lista }}
         run: |
-          for t in ${{ steps.tags.outputs.lista }}; do docker push "$t"; done
+          for t in $TAGS; do docker push "$t"; done

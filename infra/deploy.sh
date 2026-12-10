@@ -16,12 +16,20 @@ compose() {
   docker compose -f "$raiz/infra/compose.yaml" --env-file "$env_file" "$@"
 }
 
+# Um deploy por ambiente de cada vez: dois `compose up` entrelaçados podiam deixar a imagem
+# antiga de pé sobre o schema novo. O segundo falha na hora, em vez de esperar.
+trava="$raiz/infra/.deploy-$env_name.lock"
+exec 9>"$trava"
+flock -n 9 || { echo "já há um deploy de $env_name em andamento ($trava)"; exit 1; }
+
 echo "== pull ($tag)"
 compose pull --quiet
 
 echo "== dependências"
 compose up -d --wait postgres pgbouncer redis rabbitmq
 
+# Cada migration do Django roda numa transação própria, então fica presa a um só backend
+# mesmo pelo PgBouncer em `transaction`; a trava acima impede duas migrações ao mesmo tempo.
 echo "== migrate"
 compose run --rm --no-deps --quiet-pull api python manage.py migrate --noinput
 

@@ -43,6 +43,39 @@ def test_filtro_redige_a_mensagem_interpolada_e_nunca_descarta() -> None:
     assert TOKEN not in registro.getMessage()
 
 
+def test_filtro_redige_o_traceback_para_o_formatador_de_texto() -> None:
+    try:
+        raise ValueError(f"falhou em /api/v1/bookings/r/{TOKEN}")
+    except ValueError:
+        import sys
+
+        registro = _registro("erro")
+        registro.exc_info = sys.exc_info()
+    registro.stack_info = f"Stack:\n  File x, in y\n    abrir('/r/{TOKEN}')"
+
+    assert RedigeToken().filter(registro) is True
+    texto = logging.Formatter("%(levelname)s %(message)s").format(registro)
+
+    assert "ValueError" in texto
+    assert "/api/v1/bookings/r/<redigido>" in texto
+    assert "/r/<redigido>" in texto
+    assert TOKEN not in texto
+
+
+def test_broker_url_percent_encoda_as_credenciais(monkeypatch: pytest.MonkeyPatch) -> None:
+    from config.settings.base import _broker_url
+
+    monkeypatch.delenv("CELERY_BROKER_URL", raising=False)
+    monkeypatch.setenv("RABBITMQ_USER", "barber")
+    monkeypatch.setenv("RABBITMQ_PASSWORD", "a/b@c%d:e")
+    monkeypatch.setenv("RABBITMQ_VHOST", "barber/hml")
+
+    assert _broker_url() == "amqp://barber:a%2Fb%40c%25d%3Ae@rabbitmq:5672/barber%2Fhml"
+
+    monkeypatch.setenv("CELERY_BROKER_URL", "amqp://x:y@z:5672/w")
+    assert _broker_url() == "amqp://x:y@z:5672/w"
+
+
 def test_formatador_json_uma_linha_com_token_redigido_ate_no_traceback() -> None:
     try:
         raise ValueError(f"falhou em /api/v1/bookings/r/{TOKEN}")

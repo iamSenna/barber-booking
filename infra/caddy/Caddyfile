@@ -13,6 +13,16 @@
 		# Com isso a api lê o cliente com NUM_PROXIES=2 (Cloudflare + cloudflared).
 		trusted_proxies static private_ranges
 	}
+	# Logs do próprio Caddy (runtime). O log de acesso é ligado no site, abaixo.
+	log {
+		output stdout
+		format json
+	}
+}
+
+:80 {
+	# Log de acesso (sem esta diretiva o site não registra requisição nenhuma), com o token
+	# da reserva redigido e cookies/autorização apagados.
 	log {
 		output stdout
 		format filter {
@@ -26,9 +36,7 @@
 			}
 		}
 	}
-}
 
-:80 {
 	encode zstd gzip
 
 	# Health do próprio proxy, para o compose; o da aplicação é /api/v1/health.
