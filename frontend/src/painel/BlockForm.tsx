@@ -34,22 +34,20 @@ export function BlockForm(props: Props) {
   const [error, setError] = useState<string | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
 
-  // Quantas reservas ativas já existem nesse dia (o bloqueio não as cancela).
+  // Quantas reservas ativas já existem nesse dia (o bloqueio não as cancela). Enquanto não
+  // souber, o envio espera; se a consulta falhar, o aviso diz que não conferiu.
   const countActive = useCallback(async () => {
     if (!professional || !date) return 0;
-    try {
-      const list = await listBookings({
-        from: startOfDay(date, timeZone),
-        to: startOfDay(addDays(date, 1), timeZone),
-        professional,
-      });
-      return list.filter((b) => b.status === "confirmed" || b.status === "pending_payment").length;
-    } catch {
-      return 0;
-    }
+    const list = await listBookings({
+      from: startOfDay(date, timeZone),
+      to: startOfDay(addDays(date, 1), timeZone),
+      professional,
+    });
+    return list.filter((b) => b.status === "confirmed" || b.status === "pending_payment").length;
   }, [professional, date, timeZone]);
-  const { state: active } = useLoader(countActive);
+  const { state: active, retry: recount } = useLoader(countActive);
   const existing = active.status === "ready" ? active.data : 0;
+  const counting = active.status === "loading";
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -137,12 +135,21 @@ export function BlockForm(props: Props) {
           </>
         )}
         <Field label="Motivo (opcional)" error={fields.note}>
-          <input type="text" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
+          <input type="text" value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} />
         </Field>
         {existing > 0 && (
           <p className="notice" role="status">
             Há {existing} {existing === 1 ? "reserva" : "reservas"} neste dia; bloquear não{" "}
             {existing === 1 ? "a cancela" : "as cancela"}.
+          </p>
+        )}
+        {active.status === "error" && (
+          <p className="notice" role="status">
+            Não deu para conferir as reservas deste dia; se houver alguma, bloquear não a
+            cancela.{" "}
+            <button type="button" className="button button--ghost" onClick={recount}>
+              Conferir de novo
+            </button>
           </p>
         )}
         {error && (
@@ -151,8 +158,8 @@ export function BlockForm(props: Props) {
           </p>
         )}
         <div className="actions">
-          <button type="submit" className="button" disabled={busy}>
-            {busy ? "Salvando…" : "Bloquear"}
+          <button type="submit" className="button" disabled={busy || counting}>
+            {busy ? "Salvando…" : counting ? "Conferindo reservas…" : "Bloquear"}
           </button>
           <button type="button" className="button button--ghost" onClick={props.onClose}>
             Cancelar

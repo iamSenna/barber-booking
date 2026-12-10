@@ -250,9 +250,13 @@ def test_profissional_de_outra_barbearia_nao_existe_aqui(
         assert not AvailabilityException.objects.exists()
 
 
-def test_filtro_professional_da_agenda_recusa_digito_nao_ascii(dono_ryu: User) -> None:
+def test_filtro_professional_da_agenda_recusa_digito_nao_ascii(
+    dono_ryu: User, guile: Professional
+) -> None:
     api = Api(RYU, dono_ryu)
+    assert api.post(AVAILABILITIES, manha(guile)).status_code == 201
 
     assert api.get(f"{AVAILABILITIES}?professional=%C2%B2").status_code == 400
-    # "0" filtra (nenhuma agenda), não vira "sem filtro".
+    # "0" filtra (nenhuma agenda), não vira "sem filtro": com janela gravada, a lista vem vazia.
+    assert len(ids(api.get(AVAILABILITIES))) == 1
     assert ids(api.get(f"{AVAILABILITIES}?professional=0")) == []

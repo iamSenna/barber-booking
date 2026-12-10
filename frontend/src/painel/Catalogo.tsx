@@ -215,7 +215,7 @@ function ServiceForm(props: FormProps & { service: Service | null; professionals
       <form className="modal__sheet card form" onSubmit={onSubmit}>
         <h2>{current ? "Editar serviço" : "Novo serviço"}</h2>
         <Field label="Nome" error={fields.name}>
-          <input type="text" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} required />
+          <input type="text" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} required />
         </Field>
         <div className="row">
           <Field label="Duração (minutos)" error={fields.duration_minutes}>
@@ -300,7 +300,7 @@ function ProfessionalForm(props: FormProps & { professional: Professional | null
       <form className="modal__sheet card form" onSubmit={onSubmit}>
         <h2>{current ? "Editar profissional" : "Novo profissional"}</h2>
         <Field label="Nome de exibição" error={fields.display_name}>
-          <input type="text" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} required />
+          <input type="text" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} required />
         </Field>
         {current && (
           <p className="muted">

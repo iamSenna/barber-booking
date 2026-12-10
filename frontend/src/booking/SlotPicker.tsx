@@ -85,6 +85,11 @@ export function SlotPicker({
       </div>
 
       {!settled && <p className="muted">Procurando horários…</p>}
+      {openState.status === "error" && (
+        <p className="muted" role="status">
+          Não deu para conferir os dias fechados; um dia sem horários pode estar fechado.
+        </p>
+      )}
       {noneOpen && <p className="muted">Sem atendimento nos próximos dias.</p>}
       {settled && !noneOpen && (
         <Times
