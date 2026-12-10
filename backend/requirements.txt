@@ -4,3 +4,8 @@ djangorestframework>=3.16,<3.17
 drf-spectacular>=0.30,<0.31
 psycopg[binary]>=3.2,<3.3
 redis>=5.2,<6
+# Operação (ADR 0004, #20): servidor WSGI, fila no RabbitMQ e estáticos do admin servidos
+# pela própria api (sem volume compartilhado com o proxy).
+gunicorn>=23,<28
+celery>=5.5,<5.8
+whitenoise>=6.9,<7

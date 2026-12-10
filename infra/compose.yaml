@@ -1,0 +1,285 @@
+# hml e prod (ADR 0004, issue #20): um arquivo, um projeto compose por ambiente.
+#
+#   docker compose -p barber-hml -f infra/compose.yaml --env-file infra/hml.env up -d
+#
+# ou `make deploy ENV=hml TAG=v0.2.0` (infra/deploy.sh). O arquivo de ambiente (hml.env,
+# prod.env) fica fora do git; infra/hml.env.example lista as variáveis. Imagens vêm do GHCR
+# (.github/workflows/images.yml), nenhuma porta é publicada no host e a entrada é só pelo
+# Cloudflare Tunnel. Três redes separam quem fala com quem: `edge` (cloudflared ↔ caddy),
+# `app` (caddy, api, worker, beat, redis, rabbitmq, pgbouncer) e `db` (pgbouncer, postgres,
+# backup): api e worker não alcançam o postgres, só o PgBouncer.
+
+name: "${COMPOSE_PROJECT_NAME:?defina COMPOSE_PROJECT_NAME no arquivo de ambiente, barber-hml ou barber-prod}"
+
+x-app-env: &app-env
+  DJANGO_SETTINGS_MODULE: config.settings.prod
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
+  DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:?}
+  TENANT_BASE_DOMAINS: ${TENANT_BASE_DOMAINS:?}
+  DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
+  DJANGO_API_DOCS_ENABLED: ${DJANGO_API_DOCS_ENABLED:-0}
+  DJANGO_SECURE_HSTS_SECONDS: ${DJANGO_SECURE_HSTS_SECONDS:-3600}
+  # Cloudflare e cloudflared entre a internet e a api (ver infra/README.md).
+  NUM_PROXIES: ${NUM_PROXIES:-2}
+  # A aplicação só conhece o PgBouncer (transaction pooling).
+  POSTGRES_HOST: pgbouncer
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:?}
+  POSTGRES_USER: ${POSTGRES_USER:?}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+  REDIS_URL: redis://redis:6379/0
+  # A URL do broker é montada em config/settings/base.py com as credenciais percent-encoded:
+  # senha com `/`, `@` ou `%` não quebra o parse do Kombu.
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USER: ${RABBITMQ_USER:?}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
+  RABBITMQ_VHOST: ${RABBITMQ_VHOST:-barber}
+  CELERY_TASK_DELIVERY_LIMIT: ${CELERY_TASK_DELIVERY_LIMIT:-5}
+  AUTH_LOGIN_RATE: ${AUTH_LOGIN_RATE:-10/min}
+  BOOKINGS_IP_RATE: ${BOOKINGS_IP_RATE:-20/min}
+  BOOKINGS_PHONE_RATE: ${BOOKINGS_PHONE_RATE:-5/min}
+
+x-app-base: &app-base
+  image: "${IMAGE_PREFIX:-ghcr.io/iamsenna/barber-booking}-api:${TAG:?defina TAG, ex. v0.2.0 ou sha-abc1234}"
+  restart: unless-stopped
+  environment: *app-env
+  networks: [app]
+  depends_on:
+    pgbouncer:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+
+services:
+  cloudflared:
+    image: docker.io/cloudflare/cloudflared:2026.12.0
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?}
+    restart: unless-stopped
+    networks: [edge]
+    depends_on:
+      caddy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "localhost:2000", "ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # SPA buildada + proxy para a api (infra/caddy/Caddyfile). O túnel aponta para http://caddy:80.
+  caddy:
+    image: "${IMAGE_PREFIX:-ghcr.io/iamsenna/barber-booking}-web:${TAG:?}"
+    restart: unless-stopped
+    networks: [edge, app]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/caddy-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  api:
+    <<: *app-base
+    environment:
+      <<: *app-env
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-2}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        # Sem espaços: o podman compose quebra o argumento neles.
+        - __import__('urllib.request').request.urlopen('http://localhost:8000/api/v1/health',timeout=5)
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # Um worker por fila (ADR 0004). Só a `default` tem task hoje; `messaging` e `agent` entram
+  # na v0.3 copiando este serviço e trocando `-Q` e `-n`.
+  worker:
+    <<: *app-base
+    command: celery -A config worker -Q default -n default@%h --concurrency ${CELERY_CONCURRENCY:-2} --loglevel INFO
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping -d default@$$HOSTNAME --timeout 10"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+
+  beat:
+    <<: *app-base
+    command: celery -A config beat --loglevel INFO --schedule /tmp/celerybeat-schedule --pidfile /tmp/beat.pid
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 $$(cat /tmp/beat.pid)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # Só ele fala com o postgres (ADR 0004, item 3). Transaction pooling: a aplicação roda com
+  # CONN_MAX_AGE=0 e sem cursores do lado do servidor.
+  pgbouncer:
+    image: docker.io/edoburu/pgbouncer:v1.26.1-p0
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB:?}
+      DB_USER: ${POSTGRES_USER:?}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: ${PGBOUNCER_MAX_CLIENT_CONN:-200}
+      DEFAULT_POOL_SIZE: ${PGBOUNCER_DEFAULT_POOL_SIZE:-20}
+      SERVER_RESET_QUERY: ""
+    networks: [app, db]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U $$DB_USER"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: ${POSTGRES_MEMORY_LIMIT:-512M}
+
+  # Cache, locks e rate limit (ADR 0004, item 5): efêmero, sem persistência nem backup.
+  redis:
+    image: docker.io/library/redis:7-alpine
+    command: redis-server --save "" --appendonly no --maxmemory 96mb --maxmemory-policy allkeys-lru
+    restart: unless-stopped
+    networks: [app]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # Broker do Celery (ADR 0004, item 4). As filas quorum são declaradas pelos workers
+  # (config/settings/base.py); nada entra no backup.
+  rabbitmq:
+    image: docker.io/library/rabbitmq:4-alpine
+    # Nome de nó estável: o RabbitMQ guarda o estado em `rabbit@<hostname>` dentro do volume;
+    # recriar o container com outro hostname começaria um nó vazio e as filas sumiriam.
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-barber}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks: [app]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+
+  # pg_dump noturno criptografado para o R2, retenção de 30 dias; também restaura
+  # (infra/backup, infra/README.md). Fala direto com o postgres: pg_dump precisa de sessão.
+  backup:
+    image: "${IMAGE_PREFIX:-ghcr.io/iamsenna/barber-booking}-backup:${TAG:?}"
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:?}
+      PGUSER: ${POSTGRES_USER:?}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-6}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:?}
+      BACKUP_REMOTE: r2:${R2_BUCKET:?}/${COMPOSE_PROJECT_NAME}
+      RCLONE_CONFIG_R2_TYPE: s3
+      RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_ENDPOINT: ${R2_ENDPOINT:?}
+      RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:?}
+      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:?}
+      RCLONE_CONFIG_R2_ACL: private
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+    networks: [db]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "rclone lsd $$BACKUP_REMOTE --max-depth 1 >/dev/null"]
+      interval: 10m
+      timeout: 30s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+networks:
+  edge:
+  app:
+  db:
+
+volumes:
+  postgres-data:
+  rabbitmq-data:

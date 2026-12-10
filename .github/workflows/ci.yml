@@ -99,6 +99,26 @@ jobs:
         name: build
         run: npm run build
 
+  # hml/prod (ADR 0004, #20): o compose resolve com o exemplo de ambiente, o Caddyfile é
+  # válido e as três imagens buildam (sem publicar; isso é o workflow Imagens, na main).
+  infra:
+    name: infra
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: compose config
+        run: TAG=ci docker compose -f infra/compose.yaml --env-file infra/hml.env.example config --quiet
+      - name: shell dos scripts
+        run: |
+          bash -n infra/deploy.sh
+          for f in infra/backup/*.sh; do sh -n "$f"; done
+      - name: build api
+        run: docker build -f backend/Dockerfile backend
+      - name: build web (inclui caddy validate)
+        run: docker build -f frontend/Dockerfile .
+      - name: build backup
+        run: docker build -f infra/backup/Dockerfile infra/backup
+
   gitleaks:
     name: gitleaks
     runs-on: ubuntu-latest

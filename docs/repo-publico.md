@@ -24,9 +24,11 @@ aparecer numa busca do Google não entra em lugar nenhum do repositório.**
   tamanho, não pelo dono.
 - **Links assinados e tokens de exemplo colados de um ambiente real.** O caminho
   `/api/v1/bookings/r/<token>` é a chave do cliente para a reserva: um print ou log com esse
-  caminho inteiro entrega a reserva a quem o ler. Hoje nada corta esse caminho nos logs:
-  é requisito da hml (#20) que o log de acesso do proxy e o da api registrem
-  `/api/v1/bookings/r/<redigido>` em vez do token, e até lá nenhum log sai do ambiente.
+  caminho inteiro entrega a reserva a quem o ler. Desde o #20 o log de acesso do proxy
+  (`infra/caddy/Caddyfile`) e todo log da api (`core.logs.RedigeToken`, no gunicorn e no
+  Django) gravam `/api/v1/bookings/r/<redigido>` em vez do token; a redação é testada em
+  `backend/tests/test_operacao.py`. Mesmo assim, logs de um ambiente real não entram em
+  issue, PR ou wiki sem conferir.
 - **Preços, margens, comparação de provedores e condições comerciais** da plataforma.
   Isso fica no planejamento fora do repositório; nas issues entra só o que o código precisa
   (nome do campo, regra de cálculo, não o valor).

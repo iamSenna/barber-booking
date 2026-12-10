@@ -3,5 +3,6 @@ ruff>=0.17,<0.18
 django-stubs[compatible-mypy]>=5.2,<5.3
 # 3.17+ exige django-stubs 6 (Django 6); fica na 3.16 enquanto estivermos no 5.2 LTS.
 djangorestframework-stubs[compatible-mypy]>=3.16,<3.17
+celery-types>=0.23,<1
 pytest>=9,<10
 pytest-django>=4.14,<5

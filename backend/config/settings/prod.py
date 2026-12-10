@@ -7,7 +7,7 @@ que fica desligado até o domínio estar estável (é difícil de desfazer).
 import os
 
 from .base import *  # noqa: F403
-from .base import DATABASES, LOGGING, env_bool, env_int, env_list
+from .base import DATABASES, LOGGING, MIDDLEWARE, env_bool, env_int, env_list
 
 DEBUG = False
 # Sem padrão: em prod os hosts precisam ser informados.
@@ -34,4 +34,18 @@ DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
 
 API_DOCS_ENABLED = env_bool("DJANGO_API_DOCS_ENABLED", False)
 
+# Estáticos do admin coletados na imagem (Dockerfile) e servidos pelo whitenoise com hash no
+# nome e compressão (ADR 0004: nada de volume compartilhado com o proxy). Só em prod: em
+# dev e nos testes o runserver serve dos finders e não existe o diretório coletado.
+MIDDLEWARE.insert(
+    MIDDLEWARE.index("django.middleware.security.SecurityMiddleware") + 1,
+    "whitenoise.middleware.WhiteNoiseMiddleware",
+)
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
+
+# Uma linha JSON por registro no stdout (ADR 0004), token da reserva redigido (core.logs).
+LOGGING["handlers"]["console"]["formatter"] = "json"
 LOGGING["root"]["level"] = os.environ.get("DJANGO_LOG_LEVEL", "WARNING")

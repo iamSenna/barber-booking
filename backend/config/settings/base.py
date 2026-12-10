@@ -3,6 +3,9 @@
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
+
+from kombu import Exchange, Queue
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -42,6 +45,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    # prod.py insere aqui o whitenoise (estáticos do admin pela própria api, ADR 0004).
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     # Depois do CommonMiddleware (host já validado) e antes da autenticação.
@@ -191,9 +195,86 @@ TENANT_BASE_DOMAINS = env_list("TENANT_BASE_DOMAINS", "localhost,127.0.0.1")
 # Caminhos que respondem em qualquer host, sem resolver tenant.
 TENANT_EXEMPT_PATHS = ["/api/v1/health"]
 
+# Todo registro passa pela redação do token da reserva (core.logs, docs/repo-publico.md);
+# prod troca o formatador por JSON.
 LOGGING: dict[str, Any] = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "filters": {"redige_token": {"()": "core.logs.RedigeToken"}},
+    "formatters": {
+        "texto": {"format": "%(levelname)s %(name)s %(message)s"},
+        "json": {"()": "core.logs.FormatadorJson"},
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "filters": ["redige_token"],
+            "formatter": "texto",
+        }
+    },
     "root": {"handlers": ["console"], "level": os.environ.get("DJANGO_LOG_LEVEL", "INFO")},
+}
+
+
+# Fila (ADR 0004): RabbitMQ, filas quorum duráveis `default`, `messaging` e `agent`, um
+# worker por fila (`celery -A config worker -Q default`), `acks_late` com prefetch 1 (uma
+# task longa não se perde quando o worker morre) e nenhum result backend: o estado de todo
+# job vive no Postgres. Depois de `x-delivery-limit` entregas a mensagem vai para a fila
+# `dead` (declarada em config.celery). Toda task é idempotente e recebe `tenant_id`.
+def _broker_url() -> str:
+    """`CELERY_BROKER_URL` pronta, ou montada de RABBITMQ_* com cada parte percent-encoded.
+
+    O compose de hml/prod passa as partes separadas (infra/compose.yaml): uma senha com `/`,
+    `@` ou `%` entraria crua na URL e o Kombu a leria como sintaxe.
+    """
+    pronta = os.environ.get("CELERY_BROKER_URL")
+    if pronta:
+        return pronta
+    usuario = quote(os.environ.get("RABBITMQ_USER", "barber"), safe="")
+    senha = quote(os.environ.get("RABBITMQ_PASSWORD", "barber"), safe="")
+    host = os.environ.get("RABBITMQ_HOST", "rabbitmq")
+    porta = os.environ.get("RABBITMQ_PORT", "5672")
+    vhost = quote(os.environ.get("RABBITMQ_VHOST", "barber"), safe="")
+    return f"amqp://{usuario}:{senha}@{host}:{porta}/{vhost}"
+
+
+CELERY_BROKER_URL = _broker_url()
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_BROKER_TRANSPORT_OPTIONS = {"confirm_publish": True}
+CELERY_RESULT_BACKEND = None
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_TASK_SERIALIZER = "json"
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_TASK_SOFT_TIME_LIMIT = env_int("CELERY_TASK_SOFT_TIME_LIMIT", 90)
+CELERY_TASK_TIME_LIMIT = env_int("CELERY_TASK_TIME_LIMIT", 120)
+# O log do worker segue o LOGGING acima (redação e JSON), não o formato próprio do Celery.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+CELERY_TASK_DEFAULT_QUEUE = "default"
+CELERY_TASK_DEFAULT_QUEUE_TYPE = "quorum"
+CELERY_TASK_DELIVERY_LIMIT = env_int("CELERY_TASK_DELIVERY_LIMIT", 5)
+
+
+def _fila(nome: str) -> Queue:
+    return Queue(
+        nome,
+        Exchange(nome, type="direct", durable=True),
+        routing_key=nome,
+        durable=True,
+        queue_arguments={
+            "x-queue-type": "quorum",
+            "x-delivery-limit": CELERY_TASK_DELIVERY_LIMIT,
+            "x-dead-letter-exchange": "dead",
+            "x-dead-letter-routing-key": "dead",
+        },
+    )
+
+
+CELERY_TASK_QUEUES = (_fila("default"), _fila("messaging"), _fila("agent"))
+CELERY_TASK_ROUTES = {
+    "messaging.*": {"queue": "messaging"},
+    "agent.*": {"queue": "agent"},
 }
