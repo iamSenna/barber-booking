@@ -8,6 +8,7 @@ import re
 import time as time_module
 from datetime import datetime, time, timedelta
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -21,7 +22,7 @@ from accounts.models import Role, User
 from catalog.models import Professional, Service
 from scheduling import views
 from scheduling.models import Availability, Booking, BookingStatus
-from scheduling.tokens import SALT
+from scheduling.tokens import SALT, reserva_do_token
 from tenants import tenant_context
 from tenants.models import Tenant
 from tests.support import KEN, RYU, SENHA, Api
@@ -596,3 +597,103 @@ def test_nenhuma_view_grava_booking() -> None:
     assert not re.search(r"Booking\.(objects|all_tenants)\.(create|update|bulk_create)\(", modulo)
     viewset = inspect.getsource(views.BookingViewSet)
     assert not re.search(r"\.(save|create|update|delete|bulk_create)\(", viewset)
+
+
+# --- ler pela sessão de equipe (#35) ---------------------------------------------------------
+
+
+def test_lista_e_detalhe_respeitam_a_agenda_de_cada_um(
+    ryu: Tenant,
+    dono_ryu: User,
+    barbeiro_ryu: User,
+    guile: Professional,
+    zangief: Professional,
+    corte: Service,
+) -> None:
+    publico = Api(RYU)
+    do_guile = reservar(publico, guile, corte)
+    do_zangief = reservar(publico, zangief, corte, phone="+5511999990004")
+
+    barbeiro = Api(RYU, barbeiro_ryu)
+    lista = barbeiro.get(BOOKINGS)
+    assert lista.status_code == 200, lista.content
+    assert [r["id"] for r in lista.json()["results"]] == [do_guile["id"]]
+    assert lista.json()["results"][0]["customer"] == {"phone": TELEFONE, "name": "Chun-Li"}
+    assert all("token" not in r for r in lista.json()["results"])
+    assert barbeiro.get(f"{BOOKINGS}/{do_zangief['id']}").status_code == 404
+    assert barbeiro.get(f"{BOOKINGS}?professional={zangief.pk}").json()["count"] == 0
+
+    dono = Api(RYU, dono_ryu)
+    ids = {r["id"] for r in dono.get(BOOKINGS).json()["results"]}
+    assert ids == {do_guile["id"], do_zangief["id"]}
+    assert dono.get(f"{BOOKINGS}?professional={zangief.pk}").json()["count"] == 1
+
+
+def test_lista_filtra_ordena_e_exige_fuso(
+    ryu: Tenant, dono_ryu: User, guile: Professional, corte: Service
+) -> None:
+    publico = Api(RYU)
+    tarde = reservar(publico, guile, corte, start=horario(60))
+    cedo = reservar(publico, guile, corte, phone="+5511999990004")
+    dono = Api(RYU, dono_ryu)
+
+    corpo = dono.get(BOOKINGS).json()
+    assert [r["id"] for r in corpo["results"]] == [cedo["id"], tarde["id"]]
+
+    depois = dono.get(f"{BOOKINGS}?from={quote(horario(30))}").json()
+    assert [r["id"] for r in depois["results"]] == [tarde["id"]]
+    antes = dono.get(f"{BOOKINGS}?to={quote(horario(60))}").json()
+    assert [r["id"] for r in antes["results"]] == [cedo["id"]]
+
+    dono.post(f"{BOOKINGS}/{cedo['id']}/cancel", None)
+    canceladas = dono.get(f"{BOOKINGS}?status=cancelled").json()
+    assert [r["id"] for r in canceladas["results"]] == [cedo["id"]]
+    assert dono.get(f"{BOOKINGS}?status=xis").status_code == 400
+    assert dono.get(f"{BOOKINGS}?professional=abc").status_code == 400
+    sem_fuso = proxima_segunda().replace(tzinfo=None).isoformat()
+    assert dono.get(f"{BOOKINGS}?from={sem_fuso}").status_code == 400
+    assert dono.get(f"{BOOKINGS}?to={proxima_segunda().date().isoformat()}").status_code == 400
+
+
+def test_detalhe_devolve_o_token_que_o_post_devolveu(
+    ryu: Tenant, dono_ryu: User, barbeiro_ryu: User, guile: Professional, corte: Service
+) -> None:
+    criada = reservar(Api(RYU), guile, corte)
+    dono = Api(RYU, dono_ryu)
+
+    detalhe = dono.get(f"{BOOKINGS}/{criada['id']}")
+    assert detalhe.status_code == 200, detalhe.content
+    corpo = detalhe.json()
+    assert {k: v for k, v in corpo.items() if k != "token"} == {
+        k: v for k, v in criada.items() if k != "token"
+    }
+    # O token é assinado com data: a string pode diferir, mas abre a mesma reserva.
+    with tenant_context(ryu):
+        assert reserva_do_token(corpo["token"]).pk == criada["id"]
+
+    # Remarcada: o token do detalhe abre a reserva atual da cadeia, como o do POST.
+    nova = dono.post(f"{BOOKINGS}/{criada['id']}/reschedule", {"start": horario(60)}).json()
+    antigo = dono.get(f"{BOOKINGS}/{criada['id']}").json()
+    assert antigo["rescheduled_to"] == nova["id"]
+    with tenant_context(ryu):
+        assert reserva_do_token(antigo["token"]).pk == nova["id"]
+        assert reserva_do_token(criada["token"]).pk == nova["id"]
+    assert Api(RYU, barbeiro_ryu).get(f"{BOOKINGS}/{nova['id']}").json()["id"] == nova["id"]
+
+
+def test_cliente_sem_sessao_ou_com_token_nao_le_pelas_rotas_da_equipe(
+    ryu: Tenant, cliente_ryu: User, guile: Professional, corte: Service
+) -> None:
+    reserva = reservar(Api(RYU), guile, corte)
+    urls = [BOOKINGS, f"{BOOKINGS}/{reserva['id']}"]
+
+    for url in urls:
+        assert Api(RYU).get(url).status_code in (401, 403)
+        assert Api(RYU, cliente_ryu).get(url).status_code in (401, 403)
+        # O token não é credencial destas rotas, em nenhum lugar onde alguém tentaria.
+        com_token = Api(RYU).client.get(
+            f"{url}?token={reserva['token']}",
+            HTTP_HOST=RYU,
+            HTTP_AUTHORIZATION=f"Bearer {reserva['token']}",
+        )
+        assert com_token.status_code in (401, 403)

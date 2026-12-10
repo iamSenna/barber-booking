@@ -6,7 +6,7 @@ sessão, e do cliente pelo token assinado da própria reserva (ADR 0005). Nenhum
 `Booking`: tudo passa por `scheduling.services`.
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any, NoReturn
 
 from django.db.models import QuerySet
@@ -22,6 +22,7 @@ from drf_spectacular.utils import (
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -36,7 +37,13 @@ from core.throttling import ThrottlePorJanela
 from tenants.views import tenant_or_404
 
 from .exceptions import ReservaRecusada
-from .models import Availability, AvailabilityException, Booking, BookingSource
+from .models import (
+    Availability,
+    AvailabilityException,
+    Booking,
+    BookingSource,
+    BookingStatus,
+)
 from .selectors import PASSO_PADRAO, horarios_livres
 from .serializers import (
     AvailabilityExceptionSerializer,
@@ -46,6 +53,7 @@ from .serializers import (
     BookingRescheduleSerializer,
     BookingSerializer,
     BookingWithTokenSerializer,
+    InicioComFusoField,
     RecusaSerializer,
     SlotsSerializer,
 )
@@ -305,7 +313,59 @@ TOKEN_PARAM = OpenApiParameter(
 )
 
 
+class BookingPagination(PageNumberPagination):
+    """Só a lista de reservas pagina (o projeto não tem paginação global): 50 por página."""
+
+    page_size = 50
+
+
+def _instante(request: Request, nome: str) -> datetime | None:
+    """Filtro `from`/`to` da lista: ISO 8601 com fuso, como o `start` do POST."""
+    valor = request.query_params.get(nome)
+    if not valor:
+        return None
+    try:
+        instante: datetime = InicioComFusoField().run_validation(valor)
+    except serializers.ValidationError as erro:
+        raise serializers.ValidationError({nome: erro.detail}) from None
+    return instante
+
+
+STATUS_PARAM = OpenApiParameter(
+    "status", str, enum=BookingStatus.values, description="Só reservas nesta situação."
+)
+FROM_INSTANT_PARAM = OpenApiParameter(
+    "from",
+    datetime,
+    description="Reservas que começam a partir deste instante (inclusive), ISO 8601 com fuso.",
+)
+TO_INSTANT_PARAM = OpenApiParameter(
+    "to",
+    datetime,
+    description="Reservas que começam antes deste instante (exclusive), ISO 8601 com fuso.",
+)
+
+
 @extend_schema_view(
+    list=extend_schema(
+        summary="Listar reservas (dono: todas; profissional: da própria agenda)",
+        description=(
+            "Só pela sessão de equipe; o token do cliente não vale aqui. Ordenada pelo início. "
+            "`from`/`to` sem fuso são 400. Paginada (50 por página). Sem `token`: ele só vem "
+            "no detalhe."
+        ),
+        parameters=[FROM_INSTANT_PARAM, TO_INSTANT_PARAM, PROFESSIONAL_PARAM, STATUS_PARAM],
+        responses={200: BookingSerializer, 400: MAL_FORMADO, 403: DetailSerializer},
+    ),
+    retrieve=extend_schema(
+        summary="Uma reserva com o token do link (dono: qualquer; profissional: da própria agenda)",
+        description=(
+            'O `token` é o do link "meu horário", para a equipe reenviar o link ao cliente; '
+            "se a reserva foi remarcada, ele abre a vigente (`rescheduled_to`). 404 fora da "
+            "agenda do profissional."
+        ),
+        responses={200: BookingWithTokenSerializer, 403: DetailSerializer, 404: DetailSerializer},
+    ),
     create=extend_schema(
         summary="Reservar (público)",
         description=(
@@ -385,6 +445,7 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
 
     lookup_value_regex = r"\d+"
     serializer_class = BookingSerializer
+    pagination_class = BookingPagination
     TOKEN = r"r/(?P<token>[^/]+)"  # noqa: S105 (é o padrão da URL, não um segredo)
 
     def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
@@ -392,7 +453,7 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         super().initial(request, *args, **kwargs)
 
     def get_permissions(self) -> list[Any]:
-        if self.action in ("cancel", "reschedule"):
+        if self.action in ("list", "retrieve", "cancel", "reschedule"):
             return [OwnerOrProfessional()]
         return [AllowAny()]
 
@@ -437,6 +498,32 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
             corpo = BookingRepetidaSerializer(self._reler(feita.reserva)).data
             return Response(corpo, status=status.HTTP_200_OK)
         return self._com_token(feita.reserva, token_da_reserva(feita.reserva))
+
+    def list(self, request: Request) -> Response:
+        queryset = self.get_queryset().order_by("slot", "pk")
+        inicio, fim = _instante(request, "from"), _instante(request, "to")
+        if inicio is not None:
+            queryset = queryset.filter(slot__startswith__gte=inicio)
+        if fim is not None:
+            queryset = queryset.filter(slot__startswith__lt=fim)
+        professional = request.query_params.get("professional")
+        if professional:
+            if not professional.isdigit():
+                raise serializers.ValidationError({"professional": "Informe o id."})
+            queryset = queryset.filter(professional_id=int(professional))
+        situacao = request.query_params.get("status")
+        if situacao:
+            if situacao not in BookingStatus.values:
+                raise serializers.ValidationError({"status": "Situação desconhecida."})
+            queryset = queryset.filter(status=situacao)
+        pagina = self.paginate_queryset(queryset)
+        corpo = BookingSerializer(pagina, many=True).data  # type: ignore[arg-type]
+        return self.get_paginated_response(corpo)
+
+    def retrieve(self, request: Request, pk: str) -> Response:
+        reserva = self.get_object()
+        token = token_da_reserva(reserva)
+        return Response(BookingWithTokenSerializer(reserva, context={"token": token}).data)
 
     @action(detail=True, methods=["post"])
     def cancel(self, request: Request, pk: str) -> Response:

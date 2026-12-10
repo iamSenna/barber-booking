@@ -85,13 +85,37 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Listar reservas (dono: todas; profissional: da própria agenda)
+         * @description Só pela sessão de equipe; o token do cliente não vale aqui. Ordenada pelo início. `from`/`to` sem fuso são 400. Paginada (50 por página). Sem `token`: ele só vem no detalhe.
+         */
+        get: operations["bookings_list"];
         put?: never;
         /**
          * Reservar (público)
          * @description Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).
          */
         post: operations["bookings_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Uma reserva com o token do link (dono: qualquer; profissional: da própria agenda)
+         * @description O `token` é o do link "meu horário", para a equipe reenviar o link ao cliente; se a reserva foi remarcada, ele abre a vigente (`rescheduled_to`). 404 fora da agenda do profissional.
+         */
+        get: operations["bookings_retrieve"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -601,6 +625,21 @@ export interface components {
             phone: string;
             password: string;
         };
+        PaginatedBookingList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Booking"][];
+        };
         /** @description Uma janela da semana padrão (hora local da barbearia). */
         PatchedAvailability: {
             readonly id?: number;
@@ -903,6 +942,55 @@ export interface operations {
             };
         };
     };
+    bookings_list: {
+        parameters: {
+            query?: {
+                /** @description Reservas que começam a partir deste instante (inclusive), ISO 8601 com fuso. */
+                from?: string;
+                /** @description Um número de página dentro do conjunto de resultados paginado. */
+                page?: number;
+                /** @description Só a agenda deste profissional. */
+                professional?: number;
+                /** @description Só reservas nesta situação. */
+                status?: "cancelled" | "confirmed" | "done" | "no_show" | "pending_payment";
+                /** @description Reservas que começam antes deste instante (exclusive), ISO 8601 com fuso. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedBookingList"];
+                };
+            };
+            /** @description Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detail"];
+                };
+            };
+        };
+    };
     bookings_create: {
         parameters: {
             query?: never;
@@ -974,6 +1062,43 @@ export interface operations {
                 headers: {
                     /** @description Segundos até poder tentar de novo. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detail"];
+                };
+            };
+        };
+    };
+    bookings_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingWithToken"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Detail"];
+                };
+            };
+            404: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
