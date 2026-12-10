@@ -128,6 +128,12 @@ def por_token(token: str, acao: str = "") -> str:
     return f"{BOOKINGS}/r/{token}{acao}"
 
 
+def lista(**filtros: str) -> str:
+    """URL da lista da equipe: `from`/`to` são obrigatórios; sem eles, a semana da reserva."""
+    query = {"from": horario(-60), "to": horario(7 * 24 * 60), **filtros}
+    return f"{BOOKINGS}?" + "&".join(f"{k}={quote(v)}" for k, v in query.items())
+
+
 # --- criar (público) -------------------------------------------------------------------------
 
 
@@ -403,12 +409,17 @@ def test_token_nao_vale_em_outra_barbearia_nem_adulterado_nem_vencido(
 
     with tenant_context(ryu):
         reserva = Booking.objects.get()
-    sem_reserva = signing.dumps(
-        {"booking_id": reserva.pk + 1000, "tenant_id": ryu.pk}, salt=SALT, compress=False
+    assinador = signing.Signer(salt=SALT)
+    sem_reserva = assinador.sign_object(
+        {"booking_id": reserva.pk + 1000, "tenant_id": ryu.pk}, compress=False
     )
     assert api.get(por_token(sem_reserva)).status_code == 404
-    torto = signing.dumps({"booking_id": str(reserva.pk), "tenant_id": ryu.pk}, salt=SALT)
+    torto = assinador.sign_object({"booking_id": str(reserva.pk), "tenant_id": ryu.pk})
     assert api.get(por_token(torto)).status_code == 404
+    # Com carimbo de hora (`signing.dumps`, mesma chave e salt) a assinatura confere, mas o
+    # conteúdo não é o esperado: 404, não 500.
+    com_hora = signing.dumps({"booking_id": reserva.pk, "tenant_id": ryu.pk}, salt=SALT)
+    assert api.get(por_token(com_hora)).status_code == 404
 
     # Vencido é a reserva já ter terminado: a validade não vem no token, vem do horário.
     assert api.get(por_token(token)).status_code == 200
@@ -615,18 +626,18 @@ def test_lista_e_detalhe_respeitam_a_agenda_de_cada_um(
     do_zangief = reservar(publico, zangief, corte, phone="+5511999990004")
 
     barbeiro = Api(RYU, barbeiro_ryu)
-    lista = barbeiro.get(BOOKINGS)
-    assert lista.status_code == 200, lista.content
-    assert [r["id"] for r in lista.json()["results"]] == [do_guile["id"]]
-    assert lista.json()["results"][0]["customer"] == {"phone": TELEFONE, "name": "Chun-Li"}
-    assert all("token" not in r for r in lista.json()["results"])
+    minhas = barbeiro.get(lista())
+    assert minhas.status_code == 200, minhas.content
+    assert [r["id"] for r in minhas.json()["results"]] == [do_guile["id"]]
+    assert minhas.json()["results"][0]["customer"] == {"phone": TELEFONE, "name": "Chun-Li"}
+    assert all("token" not in r for r in minhas.json()["results"])
     assert barbeiro.get(f"{BOOKINGS}/{do_zangief['id']}").status_code == 404
-    assert barbeiro.get(f"{BOOKINGS}?professional={zangief.pk}").json()["count"] == 0
+    assert barbeiro.get(lista(professional=str(zangief.pk))).json()["count"] == 0
 
     dono = Api(RYU, dono_ryu)
-    ids = {r["id"] for r in dono.get(BOOKINGS).json()["results"]}
+    ids = {r["id"] for r in dono.get(lista()).json()["results"]}
     assert ids == {do_guile["id"], do_zangief["id"]}
-    assert dono.get(f"{BOOKINGS}?professional={zangief.pk}").json()["count"] == 1
+    assert dono.get(lista(professional=str(zangief.pk))).json()["count"] == 1
 
 
 def test_lista_filtra_ordena_e_exige_fuso(
@@ -637,25 +648,36 @@ def test_lista_filtra_ordena_e_exige_fuso(
     cedo = reservar(publico, guile, corte, phone="+5511999990004")
     dono = Api(RYU, dono_ryu)
 
-    corpo = dono.get(BOOKINGS).json()
+    corpo = dono.get(lista()).json()
     assert [r["id"] for r in corpo["results"]] == [cedo["id"], tarde["id"]]
 
-    depois = dono.get(f"{BOOKINGS}?from={quote(horario(30))}").json()
+    depois = dono.get(lista(**{"from": horario(30)})).json()
     assert [r["id"] for r in depois["results"]] == [tarde["id"]]
-    antes = dono.get(f"{BOOKINGS}?to={quote(horario(60))}").json()
+    antes = dono.get(lista(to=horario(60))).json()  # `to` exclusive: a das 10h fica fora
     assert [r["id"] for r in antes["results"]] == [cedo["id"]]
+    na_borda = dono.get(lista(**{"from": horario(60)})).json()  # `from` inclusive
+    assert [r["id"] for r in na_borda["results"]] == [tarde["id"]]
 
     dono.post(f"{BOOKINGS}/{cedo['id']}/cancel", None)
-    canceladas = dono.get(f"{BOOKINGS}?status=cancelled").json()
+    canceladas = dono.get(lista(status="cancelled")).json()
     assert [r["id"] for r in canceladas["results"]] == [cedo["id"]]
-    assert dono.get(f"{BOOKINGS}?status=xis").status_code == 400
-    assert dono.get(f"{BOOKINGS}?professional=abc").status_code == 400
-    assert dono.get(f"{BOOKINGS}?professional=%C2%B2").status_code == 400  # "²" passa no isdigit
-    assert dono.get(f"{BOOKINGS}?professional=0").json()["results"] == []
-    assert dono.get(f"{BOOKINGS}?professional=").json()["count"] == 2
+    assert dono.get(lista(status="xis")).status_code == 400
+    assert dono.get(lista(professional="abc")).status_code == 400
+    assert dono.get(lista(professional="²")).status_code == 400  # "²" passa no isdigit
+    assert dono.get(lista(professional="0")).json()["results"] == []
+    assert dono.get(lista(professional="")).json()["count"] == 2
+
+    # `from` e `to` são obrigatórios (issue #35) e com fuso, como o `start` do POST.
+    assert dono.get(BOOKINGS).status_code == 400
+    assert dono.get(f"{BOOKINGS}?from={quote(horario())}").json() == {
+        "to": "Obrigatório: instante ISO 8601 com fuso."
+    }
+    assert dono.get(f"{BOOKINGS}?to={quote(horario())}").json() == {
+        "from": "Obrigatório: instante ISO 8601 com fuso."
+    }
     sem_fuso = proxima_segunda().replace(tzinfo=None).isoformat()
-    assert dono.get(f"{BOOKINGS}?from={sem_fuso}").status_code == 400
-    assert dono.get(f"{BOOKINGS}?to={proxima_segunda().date().isoformat()}").status_code == 400
+    assert dono.get(lista(**{"from": sem_fuso})).status_code == 400
+    assert dono.get(lista(to=proxima_segunda().date().isoformat())).status_code == 400
 
 
 def test_detalhe_devolve_o_token_que_o_post_devolveu(
@@ -670,14 +692,17 @@ def test_detalhe_devolve_o_token_que_o_post_devolveu(
     assert {k: v for k, v in corpo.items() if k != "token"} == {
         k: v for k, v in criada.items() if k != "token"
     }
-    # O token é assinado com data: a string pode diferir, mas abre a mesma reserva.
+    # Sem carimbo de hora na assinatura, é a mesma string que o cliente recebeu (issue #35).
+    assert corpo["token"] == criada["token"]
     with tenant_context(ryu):
         assert reserva_do_token(corpo["token"]).pk == criada["id"]
 
-    # Remarcada: o token do detalhe abre a reserva atual da cadeia, como o do POST.
+    # Remarcada: o detalhe da antiga ainda devolve o token original, que abre a reserva atual
+    # da cadeia, como o do POST.
     nova = dono.post(f"{BOOKINGS}/{criada['id']}/reschedule", {"start": horario(60)}).json()
     antigo = dono.get(f"{BOOKINGS}/{criada['id']}").json()
     assert antigo["rescheduled_to"] == nova["id"]
+    assert antigo["token"] == criada["token"]
     with tenant_context(ryu):
         assert reserva_do_token(antigo["token"]).pk == nova["id"]
         assert reserva_do_token(criada["token"]).pk == nova["id"]

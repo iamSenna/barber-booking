@@ -1,0 +1,4 @@
+# Falsos positivos do gitleaks (um por linha: <commit>:<arquivo>:<regra>:<linha>).
+# infra/hml.env.example é um modelo: "Nenhum valor abaixo é real". O placeholder
+# "troque-me-por-50-caracteres-aleatorios" passou do limiar de entropia da regra generic-api-key.
+a701a3d86524fec8fb93b2c6e860c5534d2b99d6:infra/hml.env.example:generic-api-key:15

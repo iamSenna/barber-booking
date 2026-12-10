@@ -22,6 +22,10 @@ interface Props {
 export function BookingDetail(props: Props) {
   const { booking, timeZone } = props;
   const active = booking.status === "confirmed" || booking.status === "pending_payment";
+  // O link do cliente só vale até o fim do horário: depois disso a API responde 404 para
+  // ele, então não há o que reenviar. "Agora" é o momento em que a ficha abriu.
+  const [openedAt] = useState(() => Date.now());
+  const ended = Date.parse(booking.end) <= openedAt;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +51,9 @@ export function BookingDetail(props: Props) {
     } catch (e) {
       setConfirming(false);
       fail(e);
+      // A reserva pode ter sido cancelada mesmo assim (resposta perdida, ou outra pessoa da
+      // equipe cancelou antes): a agenda recarrega e esta ficha mostra a situação atual.
+      props.onChanged();
     } finally {
       setBusy(false);
     }
@@ -128,7 +135,7 @@ export function BookingDetail(props: Props) {
           </div>
         )}
         <div className="actions">
-          {active && !link && (
+          {active && !ended && !link && (
             <button
               type="button"
               className="button button--ghost"
