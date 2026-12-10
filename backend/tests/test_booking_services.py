@@ -405,9 +405,9 @@ def test_remarcar_cancela_a_original_e_cria_outra(guile: Professional, corte: Se
     assert nova.pk != reserva.pk and nova.slot == faixa("13:00", "13:30")
     assert nova.customer == reserva.customer and nova.service == corte
     assert nova.professional == guile and nova.source == BookingSource.WHATSAPP
-    assert nova.status == BookingStatus.CONFIRMED
+    assert nova.status == BookingStatus.CONFIRMED and nova.rescheduled_to is None
     reserva.refresh_from_db()
-    assert reserva.status == BookingStatus.CANCELLED
+    assert reserva.status == BookingStatus.CANCELLED and reserva.rescheduled_to == nova
     livres = horarios_livres(guile, corte, SEGUNDA, AGORA)
     assert Slot(utc("12:00"), utc("12:30")) in livres
     assert Slot(utc("13:00"), utc("13:30")) not in livres
@@ -426,7 +426,7 @@ def test_remarcar_para_horario_ocupado_falha_e_mantem_a_original(
 
     reserva.refresh_from_db()
     assert reserva.status == BookingStatus.CONFIRMED and reserva.slot == faixa("12:00", "12:30")
-    assert Booking.objects.count() == 2
+    assert reserva.rescheduled_to is None and Booking.objects.count() == 2
 
 
 def test_remarcar_para_o_mesmo_horario_e_para_o_vizinho(

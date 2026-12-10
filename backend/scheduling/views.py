@@ -11,6 +11,8 @@ from datetime import date
 from typing import Any, NoReturn
 
 from django.db.models import QuerySet
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_protect
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -353,13 +355,15 @@ TOKEN_PARAM = OpenApiParameter(
             'ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido '
             "(telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde "
             "200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP "
-            "e por telefone (429)."
+            "e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo "
+            "sem sessão (403 sem eles)."
         ),
         request=BookingCreateSerializer,
         responses={
             201: BookingWithTokenSerializer,
             200: BookingRepetidaSerializer,
             400: MAL_FORMADO,
+            403: DetailSerializer,
             404: RecusaSerializer,
             409: RecusaSerializer,
             429: LIMITE,
@@ -379,6 +383,11 @@ TOKEN_PARAM = OpenApiParameter(
     ),
     by_token=extend_schema(
         summary="Minha reserva (pelo token)",
+        description=(
+            "A reserva vigente do link: se ela foi remarcada, devolve a que a substituiu "
+            "(`rescheduled_to`), então o link antigo continua abrindo o horário atual. Vale "
+            "até o fim desse horário; depois, 404 `token_invalido`."
+        ),
         parameters=[TOKEN_PARAM],
         responses={200: BookingSerializer, 404: RecusaSerializer},
         auth=[],
@@ -394,8 +403,9 @@ TOKEN_PARAM = OpenApiParameter(
     reschedule_by_token=extend_schema(
         summary="Remarcar minha reserva (pelo token)",
         description=(
-            "Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo, válido "
-            "até o fim do novo horário; o antigo deixa de servir para remarcar ou cancelar."
+            "Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo; o link "
+            "antigo continua valendo e passa a abrir, cancelar e remarcar a reserva nova "
+            "(decisão de 07/12)."
         ),
         parameters=[TOKEN_PARAM],
         request=BookingRescheduleSerializer,
@@ -410,8 +420,9 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
-      reserva (ADR 0005), respeitando o prazo da barbearia. Token inválido, vencido, de outra
-      barbearia ou de reserva inexistente: 404 `token_invalido`.
+      reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`
+      até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido
+      (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.
     """
 
     lookup_value_regex = r"\d+"
@@ -444,6 +455,10 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
             queryset = queryset.filter(professional__user_id=self.request.user.pk or 0)
         return queryset
 
+    # O DRF só exige CSRF quando há sessão; a criação é anônima, então sem isto um formulário
+    # em outro site faria o navegador de qualquer visitante reservar aqui (e com o IP dele).
+    # Mesma régua do login (`accounts.views.LoginView`); a SPA já manda o header.
+    @method_decorator(csrf_protect)
     def create(self, request: Request) -> Response:
         dados = BookingCreateSerializer(data=request.data)
         dados.is_valid(raise_exception=True)

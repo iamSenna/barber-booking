@@ -103,3 +103,221 @@
   border: 1px solid var(--color-danger);
   color: var(--color-danger);
 }
+
+/* --- fluxo de agendamento (#17) e Meu horário ----------------------------------------- */
+
+.steps {
+  margin-bottom: var(--space);
+}
+
+.steps__track {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.steps__dot {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-border);
+}
+
+.steps__dot--done {
+  background: var(--color-primary);
+}
+
+.steps__label {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.options {
+  display: grid;
+  gap: calc(var(--space) / 2);
+  margin: 0 0 var(--space);
+  padding: 0;
+  list-style: none;
+}
+
+.option {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space);
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+  background: var(--color-bg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.option--selected,
+.option:focus-visible {
+  border-color: var(--color-primary);
+  outline: 0;
+}
+
+.picker {
+  display: grid;
+  gap: var(--space);
+  margin-bottom: var(--space);
+}
+
+.days {
+  display: flex;
+  gap: 8px;
+  margin: 0 calc(var(--space) * -1);
+  padding: 0 var(--space) 4px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+
+.day {
+  display: grid;
+  flex: 0 0 auto;
+  min-width: 60px;
+  justify-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+  background: var(--color-bg);
+  scroll-snap-align: start;
+  cursor: pointer;
+}
+
+.day small {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.day strong {
+  font-size: 1.125rem;
+}
+
+.day--selected {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.day--selected small {
+  color: inherit;
+}
+
+.period h3 {
+  margin: 0 0 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 8px;
+}
+
+.slot {
+  padding: 10px 0;
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+  background: var(--color-bg);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.slot--selected {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.summary {
+  display: grid;
+  gap: calc(var(--space) / 2);
+  margin: 0 0 var(--space);
+  padding: var(--space);
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+}
+
+.summary dt {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-muted);
+}
+
+.summary dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+
+.actions {
+  display: grid;
+  gap: calc(var(--space) / 2);
+  margin: var(--space) 0;
+}
+
+.actions .button {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}
+
+.button--danger {
+  background: var(--color-danger);
+  color: var(--color-on-primary);
+}
+
+.link-box {
+  padding: 12px 14px;
+  border: 1px dashed var(--color-border);
+  border-radius: calc(var(--radius) * 0.75);
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+.notice {
+  padding: 12px 14px;
+  border-radius: calc(var(--radius) * 0.75);
+  border: 1px solid var(--color-primary);
+}
+
+.status {
+  display: inline-block;
+  margin: 0 0 var(--space);
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  font-size: 0.875rem;
+}
+
+.status--confirmed,
+.status--pending_payment {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.status--cancelled,
+.status--no_show {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.confirm {
+  display: grid;
+  gap: calc(var(--space) / 2);
+}
+
+.alert p {
+  margin: 0 0 8px;
+}

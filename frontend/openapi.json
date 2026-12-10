@@ -177,7 +177,7 @@
         "/api/v1/bookings": {
             "post": {
                 "operationId": "bookings_create",
-                "description": "Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link \"meu horário\". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429).",
+                "description": "Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link \"meu horário\". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).",
                 "summary": "Reservar (público)",
                 "tags": [
                     "bookings"
@@ -234,6 +234,16 @@
                         },
                         "description": "Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`)."
                     },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Detail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
                     "404": {
                         "content": {
                             "application/json": {
@@ -279,7 +289,7 @@
         "/api/v1/bookings/{id}/cancel": {
             "post": {
                 "operationId": "bookings_cancel_create",
-                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: público, cria (cliente pelo link; dono e profissional pelo painel).\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. Token inválido, vencido, de outra\n  barbearia ou de reserva inexistente: 404 `token_invalido`.",
+                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: público, cria (cliente pelo link; dono e profissional pelo painel).\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
                 "summary": "Cancelar (dono: qualquer; profissional: da própria agenda)",
                 "parameters": [
                     {
@@ -446,7 +456,7 @@
         "/api/v1/bookings/r/{token}": {
             "get": {
                 "operationId": "bookings_r_retrieve",
-                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: público, cria (cliente pelo link; dono e profissional pelo painel).\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. Token inválido, vencido, de outra\n  barbearia ou de reserva inexistente: 404 `token_invalido`.",
+                "description": "A reserva vigente do link: se ela foi remarcada, devolve a que a substituiu (`rescheduled_to`), então o link antigo continua abrindo o horário atual. Vale até o fim desse horário; depois, 404 `token_invalido`.",
                 "summary": "Minha reserva (pelo token)",
                 "parameters": [
                     {
@@ -542,7 +552,7 @@
         "/api/v1/bookings/r/{token}/reschedule": {
             "post": {
                 "operationId": "bookings_r_reschedule_create",
-                "description": "Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo, válido até o fim do novo horário; o antigo deixa de servir para remarcar ou cancelar.",
+                "description": "Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo; o link antigo continua valendo e passa a abrir, cancelar e remarcar a reserva nova (decisão de 07/12).",
                 "summary": "Remarcar minha reserva (pelo token)",
                 "parameters": [
                     {
@@ -1806,6 +1816,11 @@
                     },
                     "source": {
                         "$ref": "#/components/schemas/BookingSourceEnum"
+                    },
+                    "rescheduled_to": {
+                        "type": "integer",
+                        "nullable": true,
+                        "description": "Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada."
                     }
                 },
                 "required": [
@@ -1813,6 +1828,7 @@
                     "end",
                     "id",
                     "professional",
+                    "rescheduled_to",
                     "service",
                     "source",
                     "start",
@@ -1975,6 +1991,11 @@
                     "source": {
                         "$ref": "#/components/schemas/BookingSourceEnum"
                     },
+                    "rescheduled_to": {
+                        "type": "integer",
+                        "nullable": true,
+                        "description": "Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada."
+                    },
                     "token": {
                         "type": "string",
                         "readOnly": true
@@ -1985,6 +2006,7 @@
                     "end",
                     "id",
                     "professional",
+                    "rescheduled_to",
                     "service",
                     "source",
                     "start",
@@ -2358,7 +2380,7 @@
             },
             "Tenant": {
                 "type": "object",
-                "description": "O que a SPA precisa no boot: quem é a barbearia do host e os tokens do tema.",
+                "description": "O que a SPA precisa no boot: quem é a barbearia do host, os tokens do tema e até\nquantos dias à frente o cliente marca (`booking_horizon_days`, o seletor de dias).",
                 "properties": {
                     "slug": {
                         "type": "string",
@@ -2375,9 +2397,15 @@
                     },
                     "theme": {
                         "readOnly": true
+                    },
+                    "booking_horizon_days": {
+                        "type": "integer",
+                        "readOnly": true,
+                        "title": "Horizonte (dias)"
                     }
                 },
                 "required": [
+                    "booking_horizon_days",
                     "name",
                     "slug",
                     "theme",
