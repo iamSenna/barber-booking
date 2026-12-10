@@ -6,10 +6,10 @@
 
 ## Contexto
 
-Uma pessoa opera o produto. A única máquina disponível hoje é a VM já usada pelos agentes do
-Senna: 8 vCPUs e 15,6 GB compartilhados com outros trabalhos, podman rootless emulando
-docker, compose 2.26, sem sudo, portas só acima de 1024, e containers não voltam no reboot
-sem política de restart. A carga prevista para os próximos 12 a 18 meses é de dezenas a
+Uma pessoa opera o produto. A única máquina disponível hoje é uma VM compartilhada com
+outros trabalhos (8 vCPUs e 15,6 GB no total), podman rootless emulando docker, compose
+2.26, sem sudo, portas só acima de 1024, e containers não voltam no reboot sem política de
+restart. A carga prevista para os próximos 12 a 18 meses é de dezenas a
 algumas centenas de barbearias pequenas (poucas dezenas de reservas por dia cada). O
 gargalo esperado não é o banco, é o agente de IA da v0.3 (latência e custo de LLM).
 
@@ -72,5 +72,9 @@ código: onde roda, como a aplicação fala com o Postgres e qual é o broker da
   `task_always_eager`. Teste de integração da fila fica para a hml.
 - Risco aceito: VM única e compartilhada é ponto único de falha. Mitigam o backup fora da
   VM, os limites por serviço e o caminho de migração descrito acima.
+- Este repositório é público: nada aqui nomeia a máquina, o domínio real, os túneis ou as
+  credenciais usadas na operação (o dono do repositório, sim; ele é público de qualquer
+  forma). A primeira versão deste texto dizia de quem era a VM e continua no histórico do
+  git; é dado já publicado e aceito como tal. Ver `docs/repo-publico.md`.
 - Supera a frase da ADR 0001 que previa Redis como broker; a ADR 0001 foi corrigida no mesmo
   PR porque ainda estava "proposta".
