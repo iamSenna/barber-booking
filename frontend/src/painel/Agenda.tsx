@@ -22,12 +22,14 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
   const timeZone = tenant.status === "tenant" ? tenant.tenant.timezone : "UTC";
   const tenantName = tenant.status === "tenant" ? tenant.tenant.name : "";
 
-  const today = dayKey(new Date(), timeZone);
+  // "Hoje" recalcula na hora do clique: o painel pode ficar aberto virando a meia-noite.
+  const todayKey = () => dayKey(new Date(), timeZone);
   const [view, setView] = useState<View>("day");
-  const [day, setDay] = useState(today);
+  const [day, setDay] = useState(todayKey);
   const [professional, setProfessional] = useState<number | undefined>(undefined);
   const [showCancelled, setShowCancelled] = useState(false);
-  const [open, setOpen] = useState<Booking | null>(null);
+  // Só o id: a ficha aberta mostra sempre a reserva como veio na última carga da agenda.
+  const [openId, setOpenId] = useState<number | null>(null);
 
   const first = view === "week" ? weekStart(day) : day;
   const span = view === "week" ? 7 : 1;
@@ -38,19 +40,24 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
 
   const load = useCallback(async () => {
     try {
+      // Sem filtro de situação: a agenda mostra tudo que não é cancelado (não só
+      // `confirmed`), e as canceladas ficam na mão para o "Mostrar canceladas" sem recarregar.
       return await listBookings({
         from: startOfDay(first, timeZone),
         to: startOfDay(addDays(first, span), timeZone),
         professional,
-        status: showCancelled ? undefined : "confirmed",
       });
     } catch (e) {
       // 403: a sessão caiu; relê e o painel volta para o login.
       if (e instanceof ApiFailure && e.status === 403) void refresh();
       throw e;
     }
-  }, [first, span, timeZone, professional, showCancelled, refresh]);
+  }, [first, span, timeZone, professional, refresh]);
   const { state, retry } = useLoader(load);
+  const open =
+    state.status === "ready" && openId !== null
+      ? (state.data.find((b) => b.id === openId) ?? null)
+      : null;
 
   const professionals = catalog.state.status === "ready" ? catalog.state.data.professionals : [];
   const services = catalog.state.status === "ready" ? catalog.state.data.services : [];
@@ -61,7 +68,8 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
 
   const byDay = new Map<string, Booking[]>(days.map((d) => [d, []]));
   if (state.status === "ready") {
-    for (const b of [...state.data].sort((a, c) => a.start.localeCompare(c.start))) {
+    const shown = state.data.filter((b) => showCancelled || b.status !== "cancelled");
+    for (const b of shown.sort((a, c) => Date.parse(a.start) - Date.parse(c.start))) {
       byDay.get(dayKey(new Date(b.start), timeZone))?.push(b);
     }
   }
@@ -92,7 +100,7 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
           <button type="button" className="button button--ghost" onClick={() => setDay(addDays(day, -step))}>
             {view === "day" ? "Ontem" : "Anterior"}
           </button>
-          <button type="button" className="button button--ghost" onClick={() => setDay(today)}>
+          <button type="button" className="button button--ghost" onClick={() => setDay(todayKey())}>
             Hoje
           </button>
           <button type="button" className="button button--ghost" onClick={() => setDay(addDays(day, step))}>
@@ -133,6 +141,14 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
         </label>
       </div>
 
+      {catalog.state.status === "error" && (
+        <div className="alert" role="alert">
+          <p>Não deu para carregar os nomes de serviços e profissionais: {catalog.state.message}</p>
+          <button type="button" className="button" onClick={catalog.retry}>
+            Tentar de novo
+          </button>
+        </div>
+      )}
       {state.status === "loading" && <p className="muted">Carregando a agenda…</p>}
       {state.status === "error" && (
         <div className="alert" role="alert">
@@ -157,7 +173,7 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
                       <button
                         type="button"
                         className={`entry ${view === "week" ? "entry--compact" : ""}`}
-                        onClick={() => setOpen(b)}
+                        onClick={() => setOpenId(b.id)}
                       >
                         <strong className="entry__time">
                           {formatTime(b.start, timeZone)}
@@ -187,7 +203,7 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
           professionalName={nameOfProfessional(open.professional)}
           timeZone={timeZone}
           tenantName={tenantName}
-          onClose={() => setOpen(null)}
+          onClose={() => setOpenId(null)}
           onChanged={retry}
           onSessionLost={() => void refresh()}
         />

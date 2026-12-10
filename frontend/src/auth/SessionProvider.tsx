@@ -40,9 +40,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     // Outra aba entrou ou saiu no mesmo host: ao voltar para esta, relê a sessão (só se
-    // ela já foi lida alguma vez).
+    // ela já foi lida alguma vez e se a pessoa ainda está no painel: quem saiu para `/` ou
+    // `/r/:token` não gera `GET /auth/me` ao voltar para a aba).
     const onVisible = () => {
-      if (document.visibilityState === "visible" && requested.current) void refresh();
+      if (document.visibilityState !== "visible" || !requested.current) return;
+      if (!window.location.pathname.startsWith("/painel")) return;
+      void refresh();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
