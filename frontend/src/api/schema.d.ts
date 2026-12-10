@@ -87,7 +87,7 @@ export interface paths {
         };
         /**
          * Listar reservas (dono: todas; profissional: da própria agenda)
-         * @description Só pela sessão de equipe; o token do cliente não vale aqui. Ordenada pelo início. `from`/`to` sem fuso são 400. Paginada (50 por página). Sem `token`: ele só vem no detalhe.
+         * @description Só pela sessão de equipe; o token do cliente não vale aqui. Ordenada pelo início. `from` (inclusive) e `to` (exclusive) são obrigatórios, ISO 8601 com fuso (sem um deles ou sem fuso: 400). Paginada (50 por página). Sem `token`: ele só vem no detalhe.
          */
         get: operations["bookings_list"];
         put?: never;
@@ -111,7 +111,7 @@ export interface paths {
         };
         /**
          * Uma reserva com o token do link (dono: qualquer; profissional: da própria agenda)
-         * @description O `token` é o do link "meu horário", para a equipe reenviar o link ao cliente; se a reserva foi remarcada, ele abre a vigente (`rescheduled_to`). 404 fora da agenda do profissional.
+         * @description O `token` é o mesmo do link "meu horário" que o POST devolveu, para a equipe reenviar o link ao cliente; se a reserva foi remarcada, ele abre a vigente (`rescheduled_to`). 404 fora da agenda do profissional.
          */
         get: operations["bookings_retrieve"];
         put?: never;
@@ -970,9 +970,9 @@ export interface operations {
     };
     bookings_list: {
         parameters: {
-            query?: {
+            query: {
                 /** @description Reservas que começam a partir deste instante (inclusive), ISO 8601 com fuso. */
-                from?: string;
+                from: string;
                 /** @description Um número de página dentro do conjunto de resultados paginado. */
                 page?: number;
                 /** @description Só a agenda deste profissional. */
@@ -980,7 +980,7 @@ export interface operations {
                 /** @description Só reservas nesta situação. */
                 status?: "cancelled" | "confirmed" | "done" | "no_show" | "pending_payment";
                 /** @description Reservas que começam antes deste instante (exclusive), ISO 8601 com fuso. */
-                to?: string;
+                to: string;
             };
             header?: never;
             path?: never;

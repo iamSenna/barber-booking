@@ -28,6 +28,11 @@ from .models import Booking
 # Separa estes tokens de qualquer outro uso do `signing` com a mesma SECRET_KEY.
 SALT = "scheduling.booking"
 
+# `Signer` puro, sem carimbo de hora: a validade não é do token (ver acima) e assim o token
+# de uma reserva é sempre a mesma string. `GET /bookings/{id}` devolve exatamente o que o
+# POST devolveu, e o link que a equipe reenvia é o mesmo que o cliente já tem (issue #35).
+_ASSINADOR = signing.Signer(salt=SALT)
+
 # Uma cadeia mais longa que isto só sai de dado corrompido (a API cria um elo por remarcação).
 MAX_ELOS = 100
 
@@ -44,7 +49,8 @@ class TokenInvalido(Exception):
 def token_da_reserva(reserva: Booking) -> str:
     """Token para `reserva`. Vale enquanto a reserva (ou a que a substituir) não terminou."""
     payload = {"booking_id": reserva.pk, "tenant_id": reserva.tenant_id}
-    return signing.dumps(payload, salt=SALT, compress=False)
+    token: str = _ASSINADOR.sign_object(payload, compress=False)
+    return token
 
 
 def reserva_do_token(token: str, agora: datetime | None = None) -> Booking:
@@ -56,8 +62,10 @@ def reserva_do_token(token: str, agora: datetime | None = None) -> Booking:
     """
     agora = agora or timezone.now()
     try:
-        payload: Any = signing.loads(token, salt=SALT)
-    except signing.BadSignature:
+        payload: Any = _ASSINADOR.unsign_object(token)
+    except (signing.BadSignature, ValueError):
+        # ValueError: assinatura certa sobre um conteúdo que não é base64/JSON (um token com
+        # carimbo de hora da mesma chave, por exemplo); também é "este link não vale".
         raise TokenInvalido() from None
     if not isinstance(payload, dict):
         raise TokenInvalido()

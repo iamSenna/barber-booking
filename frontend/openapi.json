@@ -177,7 +177,7 @@
         "/api/v1/bookings": {
             "get": {
                 "operationId": "bookings_list",
-                "description": "Só pela sessão de equipe; o token do cliente não vale aqui. Ordenada pelo início. `from`/`to` sem fuso são 400. Paginada (50 por página). Sem `token`: ele só vem no detalhe.",
+                "description": "Só pela sessão de equipe; o token do cliente não vale aqui. Ordenada pelo início. `from` (inclusive) e `to` (exclusive) são obrigatórios, ISO 8601 com fuso (sem um deles ou sem fuso: 400). Paginada (50 por página). Sem `token`: ele só vem no detalhe.",
                 "summary": "Listar reservas (dono: todas; profissional: da própria agenda)",
                 "parameters": [
                     {
@@ -187,7 +187,8 @@
                             "type": "string",
                             "format": "date-time"
                         },
-                        "description": "Reservas que começam a partir deste instante (inclusive), ISO 8601 com fuso."
+                        "description": "Reservas que começam a partir deste instante (inclusive), ISO 8601 com fuso.",
+                        "required": true
                     },
                     {
                         "name": "page",
@@ -228,7 +229,8 @@
                             "type": "string",
                             "format": "date-time"
                         },
-                        "description": "Reservas que começam antes deste instante (exclusive), ISO 8601 com fuso."
+                        "description": "Reservas que começam antes deste instante (exclusive), ISO 8601 com fuso.",
+                        "required": true
                     }
                 ],
                 "tags": [
@@ -387,7 +389,7 @@
         "/api/v1/bookings/{id}": {
             "get": {
                 "operationId": "bookings_retrieve",
-                "description": "O `token` é o do link \"meu horário\", para a equipe reenviar o link ao cliente; se a reserva foi remarcada, ele abre a vigente (`rescheduled_to`). 404 fora da agenda do profissional.",
+                "description": "O `token` é o mesmo do link \"meu horário\" que o POST devolveu, para a equipe reenviar o link ao cliente; se a reserva foi remarcada, ele abre a vigente (`rescheduled_to`). 404 fora da agenda do profissional.",
                 "summary": "Uma reserva com o token do link (dono: qualquer; profissional: da própria agenda)",
                 "parameters": [
                     {
