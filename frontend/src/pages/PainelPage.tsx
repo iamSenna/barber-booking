@@ -1,8 +1,11 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 
 import { useSession } from "../auth/session-context";
 import { SessionGate } from "../components/SessionGate";
 import { Agenda } from "../painel/Agenda";
+import { Catalogo } from "../painel/Catalogo";
+import { Disponibilidade } from "../painel/Disponibilidade";
 import { LoginPage } from "./LoginPage";
 
 const ROLE_LABEL = { client: "cliente", professional: "profissional", owner: "dono" } as const;
@@ -45,6 +48,42 @@ function Header({ name, role }: { name: string; role: keyof typeof ROLE_LABEL })
   );
 }
 
+type Tab = "agenda" | "disponibilidade" | "catalogo";
+
+/** Abas do painel; a escolhida fica em `?tab=` para o recarregar manter a tela. */
+function Panel({ user }: { user: { id: number; role: "professional" | "owner" } }) {
+  const [params, setParams] = useSearchParams();
+  const isOwner = user.role === "owner";
+  const tabs: { key: Tab; label: string }[] = [
+    { key: "agenda", label: "Agenda" },
+    { key: "disponibilidade", label: "Disponibilidade" },
+    ...(isOwner ? [{ key: "catalogo" as const, label: "Catálogo" }] : []),
+  ];
+  const asked = params.get("tab");
+  const tab = tabs.find((t) => t.key === asked)?.key ?? "agenda";
+
+  return (
+    <>
+      <nav className="tabs" aria-label="Seções do painel">
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            className={t.key === tab ? "tabs__on" : ""}
+            aria-current={t.key === tab ? "page" : undefined}
+            onClick={() => setParams(t.key === "agenda" ? {} : { tab: t.key }, { replace: true })}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+      {tab === "agenda" && <Agenda isOwner={isOwner} userId={user.id} />}
+      {tab === "disponibilidade" && <Disponibilidade isOwner={isOwner} userId={user.id} />}
+      {tab === "catalogo" && isOwner && <Catalogo />}
+    </>
+  );
+}
+
 export function PainelPage() {
   return (
     <SessionGate>
@@ -61,7 +100,7 @@ export function PainelPage() {
         return (
           <>
             <Header name={user.name || user.phone} role={user.role} />
-            <Agenda isOwner={user.role === "owner"} />
+            <Panel user={{ id: user.id, role: user.role }} />
           </>
         );
       }}

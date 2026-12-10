@@ -21,12 +21,43 @@ export const NETWORK_ERROR = "Sem resposta da barbearia agora. Confira a conexã
 export class ApiFailure extends Error {
   readonly code: string | undefined;
   readonly status: number;
+  /** Erros de validação por campo (400 do DRF: `{campo: ["frase"]}`); vazio nos demais casos. */
+  readonly fields: Record<string, string>;
 
-  constructor(message: string, code: string | undefined, status: number) {
+  constructor(
+    message: string,
+    code: string | undefined,
+    status: number,
+    fields: Record<string, string> = {},
+  ) {
     super(message);
     this.code = code;
     this.status = status;
+    this.fields = fields;
   }
+}
+
+/** Os erros por campo de um 400 (`{}` para qualquer outro erro). Um erro sem campo
+ *  (`non_field_errors`, lista solta) vem na chave `non_field_errors`. */
+export function fieldErrors(error: unknown): Record<string, string> {
+  return error instanceof ApiFailure ? error.fields : {};
+}
+
+function parseFields(error: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (Array.isArray(error)) {
+    const text = error.filter((m): m is string => typeof m === "string").join(" ");
+    if (text) out.non_field_errors = text;
+    return out;
+  }
+  if (typeof error !== "object" || error === null) return out;
+  for (const [key, value] of Object.entries(error)) {
+    if (key === "detail" || key === "code") continue;
+    const messages = Array.isArray(value) ? value : [value];
+    const text = messages.filter((m): m is string => typeof m === "string").join(" ");
+    if (text) out[key] = text;
+  }
+  return out;
 }
 
 // Mensagens próprias só onde a da API fala em termos de sistema; o resto usa o `detail`.
@@ -50,7 +81,10 @@ function failure(response: Response, error: unknown): ApiFailure {
       : undefined;
   if (typeof detail === "string") return new ApiFailure(detail, code, response.status);
   if (response.status === 400) {
-    return new ApiFailure("Confira os dados e tente de novo.", code, 400);
+    const fields = parseFields(error);
+    const first = Object.values(fields)[0];
+    const message = first && Object.keys(fields).length === 1 ? first : "Confira os dados e tente de novo.";
+    return new ApiFailure(message, code, 400, fields);
   }
   return new ApiFailure("Algo deu errado por aqui. Tente de novo.", code, response.status);
 }
@@ -68,6 +102,19 @@ export async function call<T>(
   }
   if (result.data !== undefined) return result.data;
   throw failure(result.response, result.error);
+}
+
+/** Como `call`, para respostas sem corpo (204 do DELETE): rejeita com `ApiFailure` se falhar. */
+export async function callEmpty(
+  request: () => Promise<{ error?: unknown; response: Response }>,
+): Promise<void> {
+  let result: { error?: unknown; response: Response };
+  try {
+    result = await request();
+  } catch {
+    throw new ApiFailure(NETWORK_ERROR, "network", 0);
+  }
+  if (!result.response.ok) throw failure(result.response, result.error);
 }
 
 export async function loadCatalog(): Promise<Catalog> {
@@ -91,6 +138,15 @@ export function loadSlots(service: number, day: string, professional?: number): 
       params: { query: { service, day, ...(professional ? { professional } : {}) } },
     }),
   ).then((data) => data.slots);
+}
+
+/** Dias (`AAAA-MM-DD`) com atendimento até o fim do horizonte, para o seletor desabilitar o resto. */
+export function loadDays(service: number, professional?: number): Promise<string[]> {
+  return call(() =>
+    api.GET("/api/v1/slots/days", {
+      params: { query: { service, ...(professional ? { professional } : {}) } },
+    }),
+  ).then((data) => data.days);
 }
 
 export interface BookingRequest {

@@ -1,21 +1,23 @@
 import { useCallback, useMemo, useState } from "react";
 
 import { useSession } from "../auth/session-context";
-import { ApiFailure, type Booking } from "../booking/api";
+import { ApiFailure, messageOf, type Booking } from "../booking/api";
 import { dayKey, formatTime } from "../booking/format";
 import { useCatalog } from "../booking/useCatalog";
 import { useLoader } from "../booking/useLoader";
 import { useTenant } from "../tenant/tenant-context";
-import { listBookings } from "./api";
+import { deleteException, listBookings, listExceptions, type AvailabilityException } from "./api";
+import { BlockForm } from "./BlockForm";
 import { BookingDetail } from "./BookingDetail";
 import { STATUS_LABEL } from "./status";
 import { addDays, labelOf, startOfDay, weekStart } from "./dates";
+import { hhmm, ownProfessionalId } from "./labels";
 
 type View = "day" | "week";
 
 /** Agenda da equipe: dia ou semana, no fuso da barbearia. A API já devolve só o que a
  *  pessoa pode ver (profissional: a própria agenda; dono: todas). */
-export function Agenda({ isOwner }: { isOwner: boolean }) {
+export function Agenda({ isOwner, userId }: { isOwner: boolean; userId: number }) {
   const tenant = useTenant();
   const { refresh } = useSession();
   const catalog = useCatalog();
@@ -28,6 +30,7 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
   const [professional, setProfessional] = useState<number | undefined>(undefined);
   const [showCancelled, setShowCancelled] = useState(false);
   const [open, setOpen] = useState<Booking | null>(null);
+  const [blocking, setBlocking] = useState(false);
 
   const first = view === "week" ? weekStart(day) : day;
   const span = view === "week" ? 7 : 1;
@@ -38,12 +41,16 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
 
   const load = useCallback(async () => {
     try {
-      return await listBookings({
-        from: startOfDay(first, timeZone),
-        to: startOfDay(addDays(first, span), timeZone),
-        professional,
-        status: showCancelled ? undefined : "confirmed",
-      });
+      const [bookings, exceptions] = await Promise.all([
+        listBookings({
+          from: startOfDay(first, timeZone),
+          to: startOfDay(addDays(first, span), timeZone),
+          professional,
+          status: showCancelled ? undefined : "confirmed",
+        }),
+        listExceptions({ from: first, to: addDays(first, span - 1), professional }),
+      ]);
+      return { bookings, exceptions };
     } catch (e) {
       // 403: a sessão caiu; relê e o painel volta para o login.
       if (e instanceof ApiFailure && e.status === 403) void refresh();
@@ -61,10 +68,19 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
 
   const byDay = new Map<string, Booking[]>(days.map((d) => [d, []]));
   if (state.status === "ready") {
-    for (const b of [...state.data].sort((a, c) => a.start.localeCompare(c.start))) {
+    for (const b of [...state.data.bookings].sort((a, c) => a.start.localeCompare(c.start))) {
       byDay.get(dayKey(new Date(b.start), timeZone))?.push(b);
     }
   }
+
+  const exceptionsByDay = new Map<string, AvailabilityException[]>(days.map((d) => [d, []]));
+  if (state.status === "ready") {
+    for (const x of state.data.exceptions) exceptionsByDay.get(x.date)?.push(x);
+  }
+  const ownId = ownProfessionalId(professionals, userId);
+  // Quem tem agenda para bloquear: o dono, qualquer ativo; os demais, só a própria.
+  const blockable = isOwner ? professionals.filter((p) => p.is_active !== false) : [];
+  const canBlock = isOwner ? blockable.length > 0 : ownId !== undefined;
 
   const step = span;
   return (
@@ -123,6 +139,11 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
             </select>
           </label>
         )}
+        {canBlock && catalog.state.status === "ready" && (
+          <button type="button" className="button button--ghost" onClick={() => setBlocking(true)}>
+            Bloquear
+          </button>
+        )}
         <label className="check">
           <input
             type="checkbox"
@@ -145,9 +166,23 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
       {state.status === "ready" &&
         days.map((d) => {
           const items = byDay.get(d) ?? [];
+          const closures = exceptionsByDay.get(d) ?? [];
           return (
             <section key={d} className="agenda__day">
               <h2>{labelOf(d)}</h2>
+              {closures.length > 0 && (
+                <ul className="agenda__list agenda__closures">
+                  {closures.map((x) => (
+                    <ClosureRow
+                      key={x.id}
+                      exception={x}
+                      who={showProfessional ? nameOfProfessional(x.professional) : undefined}
+                      onChanged={retry}
+                      onSessionLost={() => void refresh()}
+                    />
+                  ))}
+                </ul>
+              )}
               {items.length === 0 ? (
                 <p className="muted">{view === "week" ? "sem reservas" : "Sem reservas neste dia."}</p>
               ) : (
@@ -180,6 +215,18 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
           );
         })}
 
+      {blocking && (
+        <BlockForm
+          isOwner={isOwner}
+          professionals={blockable}
+          ownProfessional={ownId}
+          defaultDay={day}
+          timeZone={timeZone}
+          onClose={() => setBlocking(false)}
+          onSaved={retry}
+          onSessionLost={() => void refresh()}
+        />
+      )}
       {open && (
         <BookingDetail
           booking={open}
@@ -193,5 +240,57 @@ export function Agenda({ isOwner }: { isOwner: boolean }) {
         />
       )}
     </section>
+  );
+}
+
+/** "Fechado" ou "Atende das HH:MM às HH:MM (especial)" no cabeçalho do dia, com "Remover". */
+function ClosureRow(props: {
+  exception: AvailabilityException;
+  who: string | undefined;
+  onChanged: () => void;
+  onSessionLost: () => void;
+}) {
+  const { exception: x } = props;
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onRemove() {
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteException(x.id);
+      props.onChanged();
+    } catch (e) {
+      setConfirming(false);
+      if (e instanceof ApiFailure && e.status === 403) props.onSessionLost();
+      setError(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const text =
+    x.start && x.end ? `Atende das ${hhmm(x.start)} às ${hhmm(x.end)} (especial)` : "Fechado";
+  return (
+    <li className="closure">
+      <span className="closure__text">
+        <strong>{text}</strong>
+        {props.who && <small> · {props.who}</small>}
+        {x.note && <small className="muted"> · {x.note}</small>}
+      </span>
+      <button type="button" className="button button--ghost" disabled={busy} onClick={() => void onRemove()}>
+        {confirming ? "Confirmar a remoção" : "Remover"}
+      </button>
+      {error && (
+        <p className="alert closure__error" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
   );
 }

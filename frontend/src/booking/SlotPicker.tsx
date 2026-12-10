@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 
-import { loadSlots, type Slot } from "./api";
+import { loadDays, loadSlots, type Slot } from "./api";
 import { formatTime, periodOf, upcomingDays, type Period } from "./format";
 import { useLoader } from "./useLoader";
 
@@ -22,7 +22,8 @@ interface Props {
 
 /** Dia e horário (passo "Horário" do fluxo e o "Remarcar" de Meu horário): tira de até 14
  *  dias a partir de hoje, "mais dias" até o horizonte da barbearia e, no dia escolhido, os
- *  horários de `GET /slots` por período. */
+ *  horários de `GET /slots` por período. Os dias sem atendimento (`GET /slots/days`) ficam
+ *  desabilitados e o dia inicial é o primeiro com atendimento. */
 export function SlotPicker({
   service,
   professional,
@@ -33,8 +34,83 @@ export function SlotPicker({
 }: Props) {
   const maxDays = Math.max(1, Math.floor(horizonDays));
   const [count, setCount] = useState(Math.min(FIRST_DAYS, maxDays));
-  const days = upcomingDays(Math.min(count, maxDays), timeZone);
-  const [day, setDay] = useState(days[0]?.key ?? "");
+  const [picked, setPicked] = useState<string | null>(null);
+  const loadOpen = useCallback(() => loadDays(service, professional), [service, professional]);
+  const { state: openState } = useLoader(loadOpen);
+  // Se `/slots/days` falhar, o seletor segue como antes: todos os dias habilitados.
+  const open = openState.status === "ready" ? new Set(openState.data) : null;
+
+  const allDays = upcomingDays(maxDays, timeZone);
+  const firstOpen = open ? allDays.findIndex((d) => open.has(d.key)) : 0;
+  const shown = Math.max(Math.min(count, maxDays), firstOpen + 1);
+  const days = allDays.slice(0, shown);
+  const isOpen = (key: string) => !open || open.has(key);
+  const day = picked && isOpen(picked) ? picked : (allDays[Math.max(firstOpen, 0)]?.key ?? "");
+  const settled = openState.status !== "loading";
+  const noneOpen = open !== null && firstOpen < 0;
+
+  return (
+    <div className="picker">
+      <div className="days" role="listbox" aria-label="Dia">
+        {days.map((d) => {
+          const closed = !isOpen(d.key);
+          return (
+            <button
+              key={d.key}
+              type="button"
+              role="option"
+              aria-selected={d.key === day}
+              aria-disabled={closed}
+              disabled={closed}
+              className={`day${d.key === day ? " day--selected" : ""}${closed ? " day--closed" : ""}`}
+              onClick={() => setPicked(d.key)}
+            >
+              <small>{d.weekday}</small>
+              <strong>{d.dayOfMonth}</strong>
+              <small>{closed ? "fechado" : d.month}</small>
+            </button>
+          );
+        })}
+        {shown < maxDays && (
+          <button
+            type="button"
+            className="day day--more"
+            onClick={() => setCount(Math.min(maxDays, shown + MORE_DAYS))}
+          >
+            <small>mais</small>
+            <strong>+{Math.min(MORE_DAYS, maxDays - shown)}</strong>
+            <small>dias</small>
+          </button>
+        )}
+      </div>
+
+      {!settled && <p className="muted">Procurando horários…</p>}
+      {noneOpen && <p className="muted">Sem atendimento nos próximos dias.</p>}
+      {settled && !noneOpen && (
+        <Times
+          service={service}
+          professional={professional}
+          day={day}
+          timeZone={timeZone}
+          value={value}
+          onChange={onChange}
+        />
+      )}
+    </div>
+  );
+}
+
+interface TimesProps {
+  service: number;
+  professional?: number;
+  day: string;
+  timeZone: string;
+  value: Slot | null;
+  onChange: (slot: Slot) => void;
+}
+
+/** Os horários livres do dia escolhido (`GET /slots`), por período. */
+function Times({ service, professional, day, timeZone, value, onChange }: TimesProps) {
   const load = useCallback(
     () => loadSlots(service, day, professional),
     [service, day, professional],
@@ -42,35 +118,7 @@ export function SlotPicker({
   const { state, retry } = useLoader(load);
 
   return (
-    <div className="picker">
-      <div className="days" role="listbox" aria-label="Dia">
-        {days.map((d) => (
-          <button
-            key={d.key}
-            type="button"
-            role="option"
-            aria-selected={d.key === day}
-            className={`day${d.key === day ? " day--selected" : ""}`}
-            onClick={() => setDay(d.key)}
-          >
-            <small>{d.weekday}</small>
-            <strong>{d.dayOfMonth}</strong>
-            <small>{d.month}</small>
-          </button>
-        ))}
-        {count < maxDays && (
-          <button
-            type="button"
-            className="day day--more"
-            onClick={() => setCount(Math.min(maxDays, count + MORE_DAYS))}
-          >
-            <small>mais</small>
-            <strong>+{Math.min(MORE_DAYS, maxDays - count)}</strong>
-            <small>dias</small>
-          </button>
-        )}
-      </div>
-
+    <>
       {state.status === "loading" && <p className="muted">Procurando horários…</p>}
       {state.status === "error" && (
         <div className="alert" role="alert">
@@ -115,6 +163,6 @@ export function SlotPicker({
             </section>
           );
         })}
-    </div>
+    </>
   );
 }
