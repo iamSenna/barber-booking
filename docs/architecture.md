@@ -85,6 +85,7 @@ Módulos previstos a partir da v0.2 (`billing`, `club`, `messaging`,
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | não usado | `https://*.<dominio>` |
 | `POSTGRES_*` | `postgres` do compose | `POSTGRES_HOST=pgbouncer` (transaction pooling, `CONN_MAX_AGE=0`) |
 | `REDIS_URL` | `redis` do compose | `redis` do compose de hml/prod (cache, locks, rate limit) |
+| `REDIS_CONNECT_TIMEOUT`, `REDIS_SOCKET_TIMEOUT` | `1` e `2` segundos | iguais; Redis parado cai no fail-open do throttle em vez de prender o pedido |
 | `CELERY_BROKER_URL` | não usado na v0.1 | `amqp://…@rabbitmq:5672/<vhost>` a partir da v0.2 |
 | `DJANGO_API_DOCS_ENABLED` | sempre ligado | `0` por padrão |
 

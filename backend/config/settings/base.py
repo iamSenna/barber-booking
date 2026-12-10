@@ -121,6 +121,12 @@ CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": os.environ.get("REDIS_URL", "redis://redis:6379/0"),
+        # Redis que aceita conexão e para de responder levantaria o erro só no timeout do
+        # sistema; com estes limites o throttle cai no fail-open em segundos, não em minutos.
+        "OPTIONS": {
+            "socket_connect_timeout": float(os.environ.get("REDIS_CONNECT_TIMEOUT", "1")),
+            "socket_timeout": float(os.environ.get("REDIS_SOCKET_TIMEOUT", "2")),
+        },
     }
 }
 

@@ -50,10 +50,15 @@ class ThrottlePorJanela(SimpleRateThrottle):
         validade = int(self.duration) + 1
         self.cache.add(chave, 0, timeout=validade)
         try:
-            return int(self.cache.incr(chave))
+            contagem = int(self.cache.incr(chave))
         except ValueError:  # a chave expirou entre o `add` e o `incr` (janela virando)
             self.cache.add(chave, 0, timeout=validade)
-            return int(self.cache.incr(chave))
+            contagem = int(self.cache.incr(chave))
+        if contagem == 1:
+            # Se a chave expirou entre o `exists` e o `INCR` do `incr`, o Redis a recriou sem
+            # validade; `touch` garante que nenhuma chave fique para sempre.
+            self.cache.touch(chave, validade)
+        return contagem
 
     def wait(self) -> float:
         return self.espera

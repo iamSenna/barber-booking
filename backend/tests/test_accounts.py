@@ -3,6 +3,7 @@
 import logging
 import os
 import time as time_module
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -337,6 +338,19 @@ def test_login_limite_conta_com_incr_atomico(conta_ryu: User, client: Client) ->
         isinstance(c, int) for c in contagens.values() if c is not None
     )
     chave = next(f"throttle_auth.login_127.0.0.1:{j}" for j, c in contagens.items() if c)
+    redis = cache._cache.get_client(chave)  # type: ignore[attr-defined]
+    assert 0 < redis.ttl(cache.make_key(chave)) <= 61
+
+
+def test_login_tentativas_simultaneas_nao_passam_do_limite() -> None:
+    """Pedidos paralelos na borda do limite: o `INCR` dá a cada um uma contagem distinta, então
+    exatamente `num_requests` passam, sem o ler-e-gravar da lista de carimbos (issue #33)."""
+    throttle = LoginThrottle()
+    chave = "throttle_auth.login_teste-paralelo:0"
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        contagens = list(pool.map(lambda _: throttle._contar(chave), range(30)))
+    assert sorted(contagens) == list(range(1, 31))
+    assert sum(c <= throttle.num_requests for c in contagens) == throttle.num_requests
     redis = cache._cache.get_client(chave)  # type: ignore[attr-defined]
     assert 0 < redis.ttl(cache.make_key(chave)) <= 61
 
