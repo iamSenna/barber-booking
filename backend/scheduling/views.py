@@ -507,8 +507,9 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         if fim is not None:
             queryset = queryset.filter(slot__startswith__lt=fim)
         professional = request.query_params.get("professional")
-        if professional:
-            if not professional.isdigit():
+        if professional is not None and professional != "":
+            # Só dígitos ASCII: `isdigit()` aceita "²", que `int()` recusa. "0" filtra (vem vazio).
+            if not (professional.isascii() and professional.isdigit()):
                 raise serializers.ValidationError({"professional": "Informe o id."})
             queryset = queryset.filter(professional_id=int(professional))
         situacao = request.query_params.get("status")
