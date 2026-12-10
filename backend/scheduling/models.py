@@ -326,6 +326,17 @@ class Booking(ValidatedTenantModel):
         "situação", max_length=16, choices=BookingStatus.choices, default=BookingStatus.CONFIRMED
     )
     source = models.CharField("origem", max_length=8, choices=BookingSource.choices)
+    # Remarcar é cancelar e criar (#16); esta ligação diz para onde a cancelada foi, e o link
+    # antigo do cliente segue a cadeia até a reserva vigente (decisão de 07/12, `tokens`).
+    rescheduled_to = models.ForeignKey(
+        "self",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        editable=False,
+        related_name="rescheduled_from",
+        verbose_name="remarcada para",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -364,6 +375,19 @@ class Booking(ValidatedTenantModel):
             ),
             models.CheckConstraint(
                 condition=Q(source__in=BookingSource.values), name="scheduling_booking_source_known"
+            ),
+            # Só uma reserva cancelada aponta para outra, e nunca para si mesma.
+            models.CheckConstraint(
+                condition=Q(rescheduled_to__isnull=True)
+                | (Q(status=BookingStatus.CANCELLED) & ~Q(rescheduled_to=models.F("id"))),
+                name="scheduling_booking_rescheduled_only_cancelled",
+            ),
+            # Alvos das FKs compostas `(rescheduled_to_id, tenant_id)` e `(rescheduled_to_id,
+            # customer_id)` (migration 0005): a cadeia que o token segue nunca muda de
+            # barbearia nem de cliente, nem por SQL direto.
+            models.UniqueConstraint(fields=["id", "tenant"], name="scheduling_booking_id_tenant"),
+            models.UniqueConstraint(
+                fields=["id", "customer"], name="scheduling_booking_id_customer"
             ),
         ]
 
