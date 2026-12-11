@@ -8,6 +8,9 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # Disparo manual numa branch publica só `sha-<7>` (sem `main` nem `vX.Y.Z`): serve para
+  # provar o workflow antes do merge.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -70,7 +73,12 @@ jobs:
         run: |
           set --
           for t in $TAGS; do set -- "$@" -t "$t"; done
+          # Sem provenance/SBOM: o build exporta um manifesto só, não um índice com
+          # attestation. No primeiro push na main (8c137d7) o GHCR aceitou os blobs e o
+          # manifesto da plataforma e negou o índice ("error from registry: denied"),
+          # deixando os três pacotes com uma versão sem tag. Imagem `sha-<7>` já é rastreável.
           docker build "$@" \
+            --provenance=false --sbom=false \
             --label "org.opencontainers.image.source=https://github.com/$REPO" \
             --label "org.opencontainers.image.revision=$SHA" \
             -f "$DOCKERFILE" "$CONTEXTO"
