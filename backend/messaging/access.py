@@ -54,6 +54,13 @@ def close(code: AccessCode, *, consumed: bool = False) -> None:
 
 
 @sensitive_variables()
+def verification_tag(challenge: UUID, digits: str, customer: User | None) -> str:
+    revision = customer.auth_revision if customer else 0
+    suffix = f":{revision}" if revision else ""
+    return tag(f"{challenge}:{digits}{suffix}", "verify")
+
+
+@sensitive_variables()
 @transaction.atomic
 def issue(phone: str, ip: str, purpose: str) -> UUID | None:
     from .tasks import publish
@@ -85,7 +92,7 @@ def issue(phone: str, ip: str, purpose: str) -> UUID | None:
     # O mesmo fluxo e resposta para números desconhecidos e contas de equipe.
     challenge = uuid4()
     digits = f"{secrets.randbelow(1_000_000):06d}"
-    verifier = tag(f"{challenge}:{digits}", "verify")
+    verifier = verification_tag(challenge, digits, customer)
     expires = now + timedelta(minutes=5)
     access = AccessCode.objects.create(
         challenge=challenge,
@@ -110,12 +117,15 @@ def issue(phone: str, ip: str, purpose: str) -> UUID | None:
     return challenge
 
 
-def customer_for(code: AccessCode) -> User | None:
+def customer_for(code: AccessCode, *, lock: bool = False) -> User | None:
     if code.closed_at or code.expires_at <= timezone.now() or not code.customer_id:
         return None
-    customer = User.objects.filter(
+    customers = User.objects.filter(
         tenant=require_tenant(), pk=code.customer_id, is_active=True, role=Role.CLIENT
-    ).first()
+    )
+    if lock:
+        customers = customers.select_for_update(no_key=True)
+    customer = customers.first()
     if customer and tag(customer.phone) == code.phone_hash:
         return customer
     return None
@@ -134,7 +144,9 @@ def login_message(access_id: int) -> tuple[str, str] | None:
         return None
     if tag(phone) != code.phone_hash or not (customer or can_register(code, phone)):
         return None
-    if not secrets.compare_digest(tag(f"{code.challenge}:{digits}", "verify"), code.verifier):
+    if not secrets.compare_digest(
+        verification_tag(code.challenge, digits, customer), code.verifier
+    ):
         return None
     return (
         phone,
@@ -168,7 +180,7 @@ def consume(challenge: UUID, digits: str, phone: str, purpose: str, name: str = 
         return None
     if tag(phone) != code.phone_hash:
         return None
-    user = customer_for(code)
+    user = customer_for(code, lock=True)
     sent = Dispatch.objects.filter(
         access=code,
         channel=channel,
@@ -178,7 +190,7 @@ def consume(challenge: UUID, digits: str, phone: str, purpose: str, name: str = 
     ).exists()
     if not sent or (not user and not can_register(code, phone)):
         return None
-    if not secrets.compare_digest(tag(f"{challenge}:{digits}", "verify"), code.verifier):
+    if not secrets.compare_digest(verification_tag(challenge, digits, user), code.verifier):
         code.attempts += 1
         if code.attempts >= 5:
             close(code)

@@ -604,6 +604,7 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         dados.is_valid(raise_exception=True)
         pedido = dados.validated_data
         equipe = _equipe(request)
+        verified = False
         if not equipe:
             verified = (
                 isinstance(request.user, User)
@@ -625,8 +626,29 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         )
 
         def autorizar_agenda() -> None:
-            # O dono pode ter alterado o vínculo depois da validação do formulário.
-            # Manter a linha travada até confirmar a reserva ou reconhecer a repetição.
+            # Identidade antes da agenda, na mesma ordem do agente. Revalidar também
+            # no replay, pois telefone, papel ou vínculo podem mudar após a autenticação.
+            user = request.user
+            if (
+                not isinstance(user, User)
+                or not User.objects.select_for_update(no_key=True)
+                .filter(
+                    pk=user.pk,
+                    tenant=tenant_or_404(),
+                    phone=user.phone,
+                    auth_revision=user.auth_revision,
+                    role=user.role,
+                    is_active=True,
+                )
+                .exists()
+            ):
+                raise PermissionDenied("Sua conta mudou. Entre novamente.")
+            if not equipe:
+                if not permits(pedido["phone"]):
+                    raise PermissionDenied("Verifique o WhatsApp deste agendamento.")
+                return
+            if is_owner(user):
+                return
             if (
                 not Professional.objects.select_for_update()
                 .filter(pk=pedido["professional"].pk, user_id=request.user.pk, is_active=True)
@@ -649,7 +671,7 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
                 _chave(request),
                 dados_chave,
                 criar,
-                autorizar=autorizar_agenda if equipe and not is_owner(request.user) else None,
+                autorizar=autorizar_agenda if equipe or verified else None,
             )
         except ReservaRecusada as erro:
             _recusar(erro)

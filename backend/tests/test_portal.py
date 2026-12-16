@@ -397,3 +397,119 @@ def test_verified_booking_only_completes_blank_name(
     assert api.post(VERIFY, {**data, "name": "Cliente"}).json()["name"] == expected
     cliente_ryu.refresh_from_db()
     assert cliente_ryu.name == expected
+
+
+def test_inactive_logout_cannot_restore_session(customer: Api) -> None:
+    user = User.objects.get(phone=TELEFONE)
+    user.is_active = False
+    user.save()
+    assert customer.post("/api/v1/auth/logout", None).status_code == 403
+    user.is_active = True
+    user.save()
+    assert customer.get(ME).status_code == 403
+
+
+@pytest.mark.parametrize("change", ["phone", "reassigned", "inactive", "role", "replay"])
+def test_identity_must_still_match_at_booking(
+    customer: Api, guile: Professional, corte: Service, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scheduling import views
+    from scheduling.services import executar_uma_vez
+
+    if change == "replay":
+        reservar(customer, guile, corte)
+    user = User.objects.get(phone=TELEFONE)
+
+    def before_lock(*args: Any, **kwargs: Any) -> Any:
+        if change == "inactive":
+            user.is_active = False
+        elif change == "role":
+            user.role = Role.OWNER
+        else:
+            user.phone = "+5511999990009"
+        user.save()
+        if change == "reassigned":
+            assert user.tenant is not None
+            User.objects.create_user(TELEFONE, None, tenant=user.tenant)
+        return executar_uma_vez(*args, **kwargs)
+
+    monkeypatch.setattr(views, "executar_uma_vez", before_lock)
+    result = customer.post(BOOKINGS, pedido(guile, corte))
+    assert result.status_code == 403 and "token" not in result.json()
+    assert Booking.all_tenants.count() == int(change == "replay")
+    assert User.objects.filter(phone=TELEFONE).exists() == (
+        change in ("role", "inactive", "reassigned")
+    )
+
+
+@pytest.mark.parametrize("change", ["active", "phone", "role"])
+def test_old_session_stays_invalid_after_identity_restored(customer: Api, change: str) -> None:
+    user = User.objects.get(phone=TELEFONE)
+    if change == "active":
+        User.objects.filter(pk=user.pk).update(is_active=False)
+        User.objects.filter(pk=user.pk).update(is_active=True)
+    elif change == "phone":
+        user.phone = "+5511999990009"
+        user.save()
+        user.phone = TELEFONE
+        user.save()
+    else:
+        user.role = Role.OWNER
+        user.save()
+        user.role = Role.CLIENT
+        user.save()
+    assert customer.get(ME).status_code == 403
+
+
+def test_access_code_cannot_survive_reactivation(transport: Mock, cliente_ryu: User) -> None:
+    api = Api(RYU)
+    data = deliver(begin(api, purpose="customer_login"), transport)
+    User.objects.filter(pk=cliente_ryu.pk).update(is_active=False)
+    User.objects.filter(pk=cliente_ryu.pk).update(is_active=True)
+    assert api.post(VERIFY, data).status_code == 400
+    AccessCode.all_tenants.update(created_at=timezone.now() - timedelta(minutes=2))
+    fresh = deliver(begin(api, purpose="customer_login"), transport)
+    assert api.post(VERIFY, fresh).status_code == 200
+    assert api.get(ME).status_code == 200
+
+
+def test_staff_must_sign_in_after_reactivation(dono_ryu: User) -> None:
+    api = Api(RYU, dono_ryu)
+    User.objects.filter(pk=dono_ryu.pk).update(is_active=False)
+    User.objects.filter(pk=dono_ryu.pk).update(is_active=True)
+    assert api.get("/api/v1/auth/me").status_code == 403
+    assert Api(RYU, dono_ryu).get("/api/v1/auth/me").status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+def test_code_verification_locks_identity(
+    transport: Mock, cliente_ryu: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db import transaction
+
+    from messaging import access
+
+    api = Api(RYU)
+    data = deliver(begin(api, purpose="customer_login"), transport)
+    original = access.verification_tag
+
+    def editable() -> bool:
+        try:
+            with transaction.atomic():
+                return (
+                    User.objects.select_for_update(skip_locked=True)
+                    .filter(pk=cliente_ryu.pk)
+                    .exists()
+                )
+        finally:
+            connections.close_all()
+
+    def check_lock(*args: Any) -> str:
+        with ThreadPoolExecutor(1) as pool:
+            assert not pool.submit(editable).result(timeout=5)
+        return original(*args)
+
+    monkeypatch.setattr(access, "verification_tag", check_lock)
+    assert api.post(VERIFY, data).status_code == 200
+    with ThreadPoolExecutor(1) as pool:
+        assert pool.submit(editable).result(timeout=5)

@@ -8,6 +8,7 @@ admin). É só uma chave técnica: nenhuma tela mostra isso.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, ClassVar
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
@@ -97,6 +98,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         "telefone (conta da plataforma)", max_length=80, unique=True, editable=False
     )
     is_active = models.BooleanField("ativo", default=True)
+    # Incrementada pelo banco até em alterações em lote. Não volta ao valor
+    # anterior na reativação ou na devolução de um telefone.
+    auth_revision = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
     # Acesso ao admin: só contas da plataforma (constraint abaixo).
     is_staff = models.BooleanField("equipe da plataforma", default=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -178,6 +182,23 @@ class User(AbstractBaseUser, PermissionsMixin):
         professional: type[models.Model] = field.related_model
         # `_base_manager` não filtra por tenant: isto roda no admin da plataforma, sem tenant.
         return bool(professional._base_manager.filter(user_id=self.pk, is_active=True).exists())
+
+    def _session_revision(self, password_hash: str) -> str:
+        if self.auth_revision == 0:
+            return password_hash
+        return salted_hmac(
+            "accounts.session_revision",
+            str(self.auth_revision),
+            secret=password_hash,
+            algorithm="sha256",
+        ).hexdigest()
+
+    def get_session_auth_hash(self) -> str:
+        return self._session_revision(super().get_session_auth_hash())
+
+    def get_session_auth_fallback_hash(self) -> Iterable[str]:
+        for previous in super().get_session_auth_fallback_hash():
+            yield self._session_revision(previous)
 
     @property
     def customer_session_id(self) -> str:
