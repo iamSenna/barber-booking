@@ -17,6 +17,7 @@ from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models import CharField, F, Q, Value
 from django.db.models.functions import Cast, Coalesce, Concat
+from django.utils.crypto import salted_hmac
 
 from tenants.models import Tenant
 
@@ -177,6 +178,15 @@ class User(AbstractBaseUser, PermissionsMixin):
         professional: type[models.Model] = field.related_model
         # `_base_manager` não filtra por tenant: isto roda no admin da plataforma, sem tenant.
         return bool(professional._base_manager.filter(user_id=self.pk, is_active=True).exists())
+
+    @property
+    def customer_session_id(self) -> str:
+        """A sessão verificada perde validade na troca de número, tenant ou papel."""
+        return salted_hmac(
+            "accounts.verified_customer",
+            f"{self.pk}:{self.login_key}:{self.role}",
+            algorithm="sha256",
+        ).hexdigest()
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         # Vale para admin, shell, createsuperuser e services: a chave e as validações

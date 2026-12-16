@@ -28,6 +28,9 @@ SECURE_HSTS_PRELOAD = env_bool("DJANGO_SECURE_HSTS_PRELOAD", False)
 
 # ADR 0004: a aplicação só fala com o PgBouncer em `transaction` pooling, então nenhuma
 # conexão persistente nem cursor do lado do servidor (ambos assumem sessão própria).
+# A sonda da API espera 5 s. Sem limite, a conexão pode ficar presa no PgBouncer
+# durante a indisponibilidade do PostgreSQL.
+DATABASES["default"]["OPTIONS"] = {"connect_timeout": 3}
 DATABASES["default"]["CONN_MAX_AGE"] = env_int("DJANGO_CONN_MAX_AGE", 0)
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True

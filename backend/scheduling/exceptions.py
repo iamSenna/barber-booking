@@ -90,3 +90,13 @@ def traduzindo_conflito() -> Iterator[None]:
         if NO_OVERLAP_CONSTRAINT in str(error):
             raise HorarioIndisponivel() from error
         raise
+
+
+class OperacaoDivergente(ReservaRecusada):
+    code = "operacao_divergente"
+    default_message = "Este identificador de operação já foi usado para outro pedido."
+
+
+class ReservaAlterada(ReservaRecusada):
+    code = "reserva_alterada"
+    default_message = "A reserva mudou. Confira o horário atual antes de confirmar novamente."

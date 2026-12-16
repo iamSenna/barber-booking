@@ -6,9 +6,12 @@ import inspect
 import logging
 import re
 import time as time_module
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
+from threading import Barrier, Event
 from typing import Any
 from urllib.parse import quote
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -21,7 +24,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from accounts.models import Role, User
 from catalog.models import Professional, Service
 from scheduling import views
-from scheduling.models import Availability, Booking, BookingStatus
+from scheduling.models import Availability, Booking, BookingOperation, BookingStatus
 from scheduling.tokens import SALT, reserva_do_token
 from tenants import tenant_context
 from tenants.models import Tenant
@@ -145,7 +148,7 @@ def test_cliente_reserva_sem_conta_e_recebe_o_token(
     assert resposta.status_code == 201, resposta.content
     corpo = resposta.json()
     assert corpo["professional"] == guile.pk and corpo["service"] == corte.pk
-    assert corpo["customer"] == {"phone": TELEFONE, "name": "Chun-Li"}
+    assert "customer" not in corpo
     assert corpo["start"] == horario() and corpo["end"] == horario(30)
     assert corpo["timezone"] == "America/Sao_Paulo"
     assert corpo["status"] == "confirmed" and corpo["source"] == "link"
@@ -689,9 +692,7 @@ def test_detalhe_devolve_o_token_que_o_post_devolveu(
     detalhe = dono.get(f"{BOOKINGS}/{criada['id']}")
     assert detalhe.status_code == 200, detalhe.content
     corpo = detalhe.json()
-    assert {k: v for k, v in corpo.items() if k != "token"} == {
-        k: v for k, v in criada.items() if k != "token"
-    }
+    assert corpo == {**criada, "customer": {"phone": TELEFONE, "name": "Chun-Li"}}
     # Sem carimbo de hora na assinatura, é a mesma string que o cliente recebeu (issue #35).
     assert corpo["token"] == criada["token"]
     with tenant_context(ryu):
@@ -725,3 +726,203 @@ def test_cliente_sem_sessao_ou_com_token_nao_le_pelas_rotas_da_equipe(
             HTTP_AUTHORIZATION=f"Bearer {reserva['token']}",
         )
         assert com_token.status_code in (401, 403)
+
+
+def test_link_nao_expoe_perfil_existente(
+    cliente_ryu: User, guile: Professional, corte: Service, dono_ryu: User
+) -> None:
+    api = Api(RYU)
+    criada = reservar(api, guile, corte, name="Apelido")
+    url = por_token(criada["token"])
+    leitura = api.get(url)
+    nova = api.post(url + "/reschedule", {"start": horario(30)})
+    assert nova.status_code == 201
+    vigente = api.get(por_token(nova.json()["token"]))
+    cancelada = api.post(url + "/cancel", None)
+    assert leitura.status_code == vigente.status_code == cancelada.status_code == 200
+    for dados in (criada, leitura.json(), nova.json(), vigente.json(), cancelada.json()):
+        assert "customer" not in dados
+        assert cliente_ryu.name not in str(dados) and TELEFONE not in str(dados)
+    cliente_ryu.refresh_from_db()
+    assert cliente_ryu.name == "Chun-Li"
+    detalhe = Api(RYU, dono_ryu).get(f"{BOOKINGS}/{criada['id']}")
+    assert detalhe.json()["customer"] == {"name": "Chun-Li", "phone": TELEFONE}
+
+
+def test_criacao_com_chave_nao_ressuscita_reserva_cancelada(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    api = Api(RYU)
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+    criada = reservar(api, guile, corte)
+    replay = api.post(BOOKINGS, pedido(guile, corte))
+    assert replay.status_code == 200 and replay.json()["token"] is None
+    conflito = api.post(BOOKINGS, pedido(guile, corte, start=horario(30)))
+    assert conflito.status_code == 409 and conflito.json()["code"] == "operacao_divergente"
+    assert Api(RYU).post(por_token(criada["token"], "/cancel"), None).status_code == 200
+    tardia = api.post(BOOKINGS, pedido(guile, corte))
+    assert tardia.status_code == 409 and tardia.json()["code"] == "reserva_alterada"
+    with tenant_context(ryu):
+        assert Booking.objects.count() == 1
+        assert Booking.objects.get().status == BookingStatus.CANCELLED
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+    assert reservar(api, guile, corte)["id"] != criada["id"]
+
+
+def test_confirmacao_antiga_nao_altera_sucessora(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    api = Api(RYU)
+    criada = reservar(api, guile, corte)
+    url = por_token(criada["token"])
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+    api.client.defaults["HTTP_BOOKING_ID"] = str(criada["id"])
+    dados = {"start": horario(30)}
+    nova = api.post(url + "/reschedule", dados)
+    assert nova.status_code == 201
+    assert api.post(url + "/reschedule", dados).json() == nova.json()
+    atrasada = Api(RYU)
+    atrasada.client.defaults["HTTP_BOOKING_ID"] = str(criada["id"])
+    for acao, corpo in (("/cancel", None), ("/reschedule", {"start": horario(60)})):
+        recusada = atrasada.post(url + acao, corpo)
+        assert recusada.status_code == 409 and recusada.json()["code"] == "reserva_alterada"
+    # Sem cabeçalho, o reenvio para o mesmo horário também não cria outro elo.
+    assert Api(RYU).post(url + "/reschedule", dados).json() == nova.json()
+    with tenant_context(ryu):
+        assert Booking.objects.count() == 2
+    terceira = Api(RYU).post(url + "/reschedule", {"start": horario(60)})
+    assert terceira.status_code == 201
+    assert api.post(url + "/reschedule", dados).status_code == 409
+    assert api.get(url).json()["id"] == terceira.json()["id"]
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+    api.client.defaults["HTTP_BOOKING_ID"] = str(terceira.json()["id"])
+    assert api.post(url + "/cancel", None).status_code == 200
+    assert api.post(url + "/cancel", None).status_code == 200
+
+
+def test_chave_invalida_e_falha_nao_deixam_operacao(
+    ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    api = Api(RYU)
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = "invalido"
+    assert api.post(BOOKINGS, pedido(guile, corte)).status_code == 400
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+    assert api.post(BOOKINGS, pedido(guile, corte, start=horario(-60))).status_code == 409
+    criada = reservar(api, guile, corte)
+    api.client.defaults["HTTP_BOOKING_ID"] = "0"
+    assert api.post(por_token(criada["token"], "/cancel"), None).status_code == 400
+    with tenant_context(ryu):
+        assert BookingOperation.objects.count() == 1 and Booking.objects.get().is_active
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("apos_validar", [False, True])
+def test_primeiro_cadastro_em_duas_agendas(
+    ryu: Tenant,
+    guile: Professional,
+    zangief: Professional,
+    corte: Service,
+    monkeypatch: pytest.MonkeyPatch,
+    apos_validar: bool,
+) -> None:
+    # A agenda B já leu que o cliente não existe. A grava antes ou depois de B validar.
+    aguardando, confirmou = Event(), Event()
+    validar = User.full_clean
+
+    def intercalar(user: User, *args: Any, **kwargs: Any) -> None:
+        if user.name == "Segundo":
+            if apos_validar:
+                validar(user, *args, **kwargs)
+            aguardando.set()
+            assert confirmou.wait(10)
+            if apos_validar:
+                return
+        validar(user, *args, **kwargs)
+
+    monkeypatch.setattr(User, "full_clean", intercalar)
+
+    def agendar() -> int:
+        try:
+            return int(reservar(Api(RYU), zangief, corte, start=horario(60), name="Segundo")["id"])
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        segunda = pool.submit(agendar)
+        try:
+            assert aguardando.wait(10)
+            primeira = reservar(Api(RYU), guile, corte)
+        finally:
+            confirmou.set()
+        assert segunda.result(timeout=10) != primeira["id"]
+    cliente = User.objects.get(tenant=ryu, phone=TELEFONE)
+    assert cliente.name == "Chun-Li"
+    with tenant_context(ryu):
+        assert Booking.objects.filter(customer=cliente).count() == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_mesma_operacao_concorrente_em_agendas_diferentes(
+    ryu: Tenant, guile: Professional, zangief: Professional, corte: Service
+) -> None:
+    chave = str(uuid4())
+    inicio = Barrier(2)
+
+    def agendar(profissional: Professional) -> int:
+        try:
+            api = Api(RYU)
+            api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = chave
+            inicio.wait(10)
+            return int(api.post(BOOKINGS, pedido(profissional, corte)).status_code)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(agendar, (guile, zangief))) == [201, 409]
+    with tenant_context(ryu):
+        assert BookingOperation.objects.get().booking_id == Booking.objects.get().pk
+
+
+def test_operacoes_sao_isoladas_por_barbearia(
+    ryu: Tenant, ken: Tenant, guile: Professional, corte: Service
+) -> None:
+    chave = uuid4()
+    api = Api(RYU)
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(chave)
+    primeira = reservar(api, guile, corte)
+    with tenant_context(ken):
+        profissional = Professional.objects.create(display_name="Ken")
+        servico = Service.objects.create(name="Corte", duration_minutes=30, price="35.00")
+        Availability.objects.create(
+            professional=profissional, weekday=0, start=time(9), end=time(12)
+        )
+        outra = Api(KEN)
+        outra.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(chave)
+        segunda = reservar(outra, profissional, servico)
+        assert BookingOperation.objects.get(key=chave).booking_id == segunda["id"]
+        with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE scheduling_bookingoperation SET booking_id=%s WHERE tenant_id=%s",
+                [primeira["id"], ken.pk],
+            )
+    with tenant_context(ryu):
+        assert BookingOperation.objects.get(key=chave).booking_id == primeira["id"]
+
+
+def test_falha_ao_registrar_operacao_reverte_conta_e_reserva(
+    ryu: Tenant, guile: Professional, corte: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def falhar(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("falha simulada no registro")
+
+    api = Api(RYU)
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+    with monkeypatch.context() as alteracao:
+        alteracao.setattr(BookingOperation, "save", falhar)
+        with pytest.raises(RuntimeError, match="falha simulada no registro"):
+            reservar(api, guile, corte)
+    with tenant_context(ryu):
+        assert not Booking.objects.exists()
+        assert not BookingOperation.objects.exists()
+        assert not User.objects.filter(tenant=ryu, phone=TELEFONE).exists()
+    assert reservar(api, guile, corte)["status"] == "confirmed"

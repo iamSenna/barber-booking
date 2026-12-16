@@ -6,6 +6,98 @@
         "description": "Agendamento online para barbearias."
     },
     "paths": {
+        "/api/v1/auth/code": {
+            "post": {
+                "operationId": "auth_code_create",
+                "tags": [
+                    "auth"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CodeRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CodeRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CodeRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "202": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CodeReceipt"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/code/verify": {
+            "post": {
+                "operationId": "auth_code_verify_create",
+                "tags": [
+                    "auth"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CodeVerification"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CodeVerification"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CodeVerification"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/User"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/api/v1/auth/csrf": {
             "get": {
                 "operationId": "auth_csrf_retrieve",
@@ -277,8 +369,19 @@
             },
             "post": {
                 "operationId": "bookings_create",
-                "description": "Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link \"meu horário\". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).",
-                "summary": "Reservar (público)",
+                "description": "Com `customer_verification`, o site exige sessão verificada do telefone da reserva. A equipe pode reservar pelo painel. 201 com o `token` do link, sem perfil. O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).",
+                "summary": "Reservar pelo site ou pelo painel",
+                "parameters": [
+                    {
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "description": "UUID da intenção. Reenvie a mesma chave ao repetir o mesmo pedido."
+                    }
+                ],
                 "tags": [
                     "bookings"
                 ],
@@ -307,7 +410,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/BookingWithToken"
+                                    "$ref": "#/components/schemas/PublicBookingWithToken"
                                 }
                             }
                         },
@@ -447,7 +550,7 @@
         "/api/v1/bookings/{id}/cancel": {
             "post": {
                 "operationId": "bookings_cancel_create",
-                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: público, cria (cliente pelo link; dono e profissional pelo painel).\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
+                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
                 "summary": "Cancelar (dono: qualquer; profissional: da própria agenda)",
                 "parameters": [
                     {
@@ -515,7 +618,7 @@
         "/api/v1/bookings/{id}/reschedule": {
             "post": {
                 "operationId": "bookings_reschedule_create",
-                "description": "Cancela esta reserva e cria outra no novo horário; devolve a nova.",
+                "description": "Cria uma sucessora se o horário mudar. Para o mesmo início, mantém a atual.",
                 "summary": "Remarcar (dono: qualquer; profissional: da própria agenda)",
                 "parameters": [
                     {
@@ -611,6 +714,286 @@
                 }
             }
         },
+        "/api/v1/bookings/{id}/send-link": {
+            "get": {
+                "operationId": "booking_link_status",
+                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "bookings"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LinkDelivery"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "post": {
+                "operationId": "booking_link_send",
+                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
+                "parameters": [
+                    {
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "bookings"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LinkDelivery"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/bookings/me": {
+            "get": {
+                "operationId": "bookings_me_list",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "group",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "history",
+                                "upcoming"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "required": false,
+                        "in": "query",
+                        "description": "Um número de página dentro do conjunto de resultados paginado.",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "tags": [
+                    "bookings"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaginatedCustomerBookingList"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/bookings/me/{id}/cancel": {
+            "post": {
+                "operationId": "bookings_me_cancel_create",
+                "parameters": [
+                    {
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "bookings"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PublicBooking"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/bookings/me/{id}/reschedule": {
+            "post": {
+                "operationId": "bookings_me_reschedule_create",
+                "parameters": [
+                    {
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "bookings"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/BookingReschedule"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/BookingReschedule"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/BookingReschedule"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PublicBooking"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/bookings/me/{id}/send-link": {
+            "post": {
+                "operationId": "bookings_me_send_link_create",
+                "parameters": [
+                    {
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "bookings"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LinkDelivery"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/api/v1/bookings/r/{token}": {
             "get": {
                 "operationId": "bookings_r_retrieve",
@@ -635,7 +1018,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Booking"
+                                    "$ref": "#/components/schemas/PublicBooking"
                                 }
                             }
                         },
@@ -661,6 +1044,23 @@
                 "summary": "Cancelar minha reserva (pelo token)",
                 "parameters": [
                     {
+                        "in": "header",
+                        "name": "Booking-Id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "ID confirmado. Recusa a mudança se o link já aponta para outra reserva."
+                    },
+                    {
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "description": "UUID da intenção. Reenvie a mesma chave ao repetir o mesmo pedido."
+                    },
+                    {
                         "in": "path",
                         "name": "token",
                         "schema": {
@@ -678,11 +1078,22 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/Booking"
+                                    "$ref": "#/components/schemas/PublicBooking"
                                 }
                             }
                         },
                         "description": ""
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": "Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`)."
                     },
                     "404": {
                         "content": {
@@ -710,9 +1121,26 @@
         "/api/v1/bookings/r/{token}/reschedule": {
             "post": {
                 "operationId": "bookings_r_reschedule_create",
-                "description": "Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo; o link antigo continua valendo e passa a abrir, cancelar e remarcar a reserva nova (decisão de 07/12).",
+                "description": "Mesmo prazo do cancelamento. Se o início mudar, devolve nova reserva e token. O link antigo segue a remarcação. Para o mesmo início, mantém a reserva atual.",
                 "summary": "Remarcar minha reserva (pelo token)",
                 "parameters": [
+                    {
+                        "in": "header",
+                        "name": "Booking-Id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "ID confirmado. Recusa a mudança se o link já aponta para outra reserva."
+                    },
+                    {
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "description": "UUID da intenção. Reenvie a mesma chave ao repetir o mesmo pedido."
+                    },
                     {
                         "in": "path",
                         "name": "token",
@@ -751,7 +1179,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/BookingWithToken"
+                                    "$ref": "#/components/schemas/PublicBookingWithToken"
                                 }
                             }
                         },
@@ -1209,6 +1637,90 @@
                 }
             }
         },
+        "/api/v1/conversations": {
+            "get": {
+                "operationId": "conversations_list",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "required": false,
+                        "in": "query",
+                        "description": "Um número de página dentro do conjunto de resultados paginado.",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "tags": [
+                    "conversations"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaginatedThreadList"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/conversations/{id}/control": {
+            "post": {
+                "operationId": "conversations_control_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "conversations"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Control"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Control"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Control"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No response body"
+                    }
+                }
+            }
+        },
         "/api/v1/health": {
             "get": {
                 "operationId": "health_retrieve",
@@ -1233,6 +1745,74 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Health"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/me/reminders": {
+            "get": {
+                "operationId": "me_reminders_retrieve",
+                "tags": [
+                    "me"
+                ],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Preferences"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "post": {
+                "operationId": "me_reminders_create",
+                "tags": [
+                    "me"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Choice"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Choice"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Choice"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Preferences"
                                 }
                             }
                         },
@@ -1900,6 +2480,14 @@
     },
     "components": {
         "schemas": {
+            "ActionEnum": {
+                "enum": [
+                    "take",
+                    "resume"
+                ],
+                "type": "string",
+                "description": "* `take` - take\n* `resume` - resume"
+            },
             "Availability": {
                 "type": "object",
                 "description": "Uma janela da semana padrão (hora local da barbearia).",
@@ -1983,7 +2571,7 @@
             },
             "Booking": {
                 "type": "object",
-                "description": "Uma reserva como a API a mostra: horário no fuso da barbearia, ids de profissional e\nserviço (o front já tem o catálogo) e o cliente.",
+                "description": "Apenas para a equipe autorizada a consultar esta agenda.",
                 "properties": {
                     "id": {
                         "type": "integer"
@@ -2007,9 +2595,6 @@
                     "service": {
                         "type": "integer"
                     },
-                    "customer": {
-                        "$ref": "#/components/schemas/BookingCustomer"
-                    },
                     "status": {
                         "$ref": "#/components/schemas/BookingStatusEnum"
                     },
@@ -2020,6 +2605,9 @@
                         "type": "integer",
                         "nullable": true,
                         "description": "Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada."
+                    },
+                    "customer": {
+                        "$ref": "#/components/schemas/BookingCustomer"
                     }
                 },
                 "required": [
@@ -2157,7 +2745,7 @@
             },
             "BookingWithToken": {
                 "type": "object",
-                "description": "Resposta de criar e remarcar: a reserva mais o token do link \"meu horário\" (ADR 0005),\nque a view passa em `context[\"token\"]`.",
+                "description": "Detalhe e remarcação por sessão da equipe.",
                 "properties": {
                     "id": {
                         "type": "integer"
@@ -2181,9 +2769,6 @@
                     "service": {
                         "type": "integer"
                     },
-                    "customer": {
-                        "$ref": "#/components/schemas/BookingCustomer"
-                    },
                     "status": {
                         "$ref": "#/components/schemas/BookingStatusEnum"
                     },
@@ -2198,6 +2783,9 @@
                     "token": {
                         "type": "string",
                         "readOnly": true
+                    },
+                    "customer": {
+                        "$ref": "#/components/schemas/BookingCustomer"
                     }
                 },
                 "required": [
@@ -2214,6 +2802,157 @@
                     "token"
                 ]
             },
+            "Choice": {
+                "type": "object",
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "enabled"
+                ]
+            },
+            "CodeReceipt": {
+                "type": "object",
+                "properties": {
+                    "challenge": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "required": [
+                    "challenge"
+                ]
+            },
+            "CodeRequest": {
+                "type": "object",
+                "properties": {
+                    "phone": {
+                        "type": "string",
+                        "pattern": "^\\+[1-9][0-9]{7,14}$",
+                        "maxLength": 16
+                    },
+                    "purpose": {
+                        "$ref": "#/components/schemas/PurposeEnum"
+                    }
+                },
+                "required": [
+                    "phone",
+                    "purpose"
+                ]
+            },
+            "CodeVerification": {
+                "type": "object",
+                "properties": {
+                    "phone": {
+                        "type": "string",
+                        "pattern": "^\\+[1-9][0-9]{7,14}$",
+                        "maxLength": 16
+                    },
+                    "purpose": {
+                        "$ref": "#/components/schemas/PurposeEnum"
+                    },
+                    "challenge": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "code": {
+                        "type": "string",
+                        "writeOnly": true,
+                        "maxLength": 6,
+                        "pattern": "^[0-9]{6}$"
+                    },
+                    "name": {
+                        "type": "string",
+                        "maxLength": 120
+                    }
+                },
+                "required": [
+                    "challenge",
+                    "code",
+                    "phone",
+                    "purpose"
+                ]
+            },
+            "Control": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "$ref": "#/components/schemas/ActionEnum"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                },
+                "required": [
+                    "action",
+                    "revision"
+                ]
+            },
+            "CustomerBooking": {
+                "type": "object",
+                "description": "Dados da reserva, sem perfil do titular do telefone.",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "start": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "professional": {
+                        "type": "integer"
+                    },
+                    "service": {
+                        "type": "integer"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/BookingStatusEnum"
+                    },
+                    "source": {
+                        "$ref": "#/components/schemas/BookingSourceEnum"
+                    },
+                    "rescheduled_to": {
+                        "type": "integer",
+                        "nullable": true,
+                        "description": "Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada."
+                    },
+                    "service_label": {
+                        "type": "string"
+                    },
+                    "professional_label": {
+                        "type": "string"
+                    },
+                    "rescheduled": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "end",
+                    "id",
+                    "professional",
+                    "professional_label",
+                    "rescheduled",
+                    "rescheduled_to",
+                    "service",
+                    "service_label",
+                    "source",
+                    "start",
+                    "status",
+                    "timezone"
+                ]
+            },
             "Detail": {
                 "type": "object",
                 "description": "Corpo padrão das respostas só com mensagem (`{\"detail\": \"...\"}`).\n\n`code` entra quando a SPA precisa distinguir casos com o mesmo status (por exemplo, o\n404 de host da plataforma do 404 de barbearia inexistente).",
@@ -2227,6 +2966,32 @@
                 },
                 "required": [
                     "detail"
+                ]
+            },
+            "Entry": {
+                "type": "object",
+                "properties": {
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "message": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "answer": {
+                        "type": "string"
+                    },
+                    "delivery": {
+                        "type": "string",
+                        "readOnly": true
+                    }
+                },
+                "required": [
+                    "answer",
+                    "created_at",
+                    "delivery",
+                    "message"
                 ]
             },
             "Health": {
@@ -2267,6 +3032,29 @@
                 "type": "string",
                 "description": "* `ok` - ok\n* `error` - error"
             },
+            "LinkDelivery": {
+                "type": "object",
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "state": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/StateEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    }
+                },
+                "required": [
+                    "enabled",
+                    "state"
+                ]
+            },
             "Login": {
                 "type": "object",
                 "properties": {
@@ -2283,6 +3071,11 @@
                 "required": [
                     "password",
                     "phone"
+                ]
+            },
+            "NullEnum": {
+                "enum": [
+                    null
                 ]
             },
             "PaginatedBookingList": {
@@ -2312,6 +3105,68 @@
                         "type": "array",
                         "items": {
                             "$ref": "#/components/schemas/Booking"
+                        }
+                    }
+                }
+            },
+            "PaginatedCustomerBookingList": {
+                "type": "object",
+                "required": [
+                    "count",
+                    "results"
+                ],
+                "properties": {
+                    "count": {
+                        "type": "integer",
+                        "example": 123
+                    },
+                    "next": {
+                        "type": "string",
+                        "nullable": true,
+                        "format": "uri",
+                        "example": "http://api.example.org/accounts/?page=4"
+                    },
+                    "previous": {
+                        "type": "string",
+                        "nullable": true,
+                        "format": "uri",
+                        "example": "http://api.example.org/accounts/?page=2"
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CustomerBooking"
+                        }
+                    }
+                }
+            },
+            "PaginatedThreadList": {
+                "type": "object",
+                "required": [
+                    "count",
+                    "results"
+                ],
+                "properties": {
+                    "count": {
+                        "type": "integer",
+                        "example": 123
+                    },
+                    "next": {
+                        "type": "string",
+                        "nullable": true,
+                        "format": "uri",
+                        "example": "http://api.example.org/accounts/?page=4"
+                    },
+                    "previous": {
+                        "type": "string",
+                        "nullable": true,
+                        "format": "uri",
+                        "example": "http://api.example.org/accounts/?page=2"
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Thread"
                         }
                     }
                 }
@@ -2452,6 +3307,21 @@
                     }
                 }
             },
+            "Preferences": {
+                "type": "object",
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "available": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "available",
+                    "enabled"
+                ]
+            },
             "Professional": {
                 "type": "object",
                 "description": "Quem atende na barbearia do host.",
@@ -2479,6 +3349,119 @@
                     "display_name",
                     "id"
                 ]
+            },
+            "PublicBooking": {
+                "type": "object",
+                "description": "Dados da reserva, sem perfil do titular do telefone.",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "start": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "professional": {
+                        "type": "integer"
+                    },
+                    "service": {
+                        "type": "integer"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/BookingStatusEnum"
+                    },
+                    "source": {
+                        "$ref": "#/components/schemas/BookingSourceEnum"
+                    },
+                    "rescheduled_to": {
+                        "type": "integer",
+                        "nullable": true,
+                        "description": "Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada."
+                    }
+                },
+                "required": [
+                    "end",
+                    "id",
+                    "professional",
+                    "rescheduled_to",
+                    "service",
+                    "source",
+                    "start",
+                    "status",
+                    "timezone"
+                ]
+            },
+            "PublicBookingWithToken": {
+                "type": "object",
+                "description": "Resposta da criação pública e da remarcação pelo link.",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "start": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "professional": {
+                        "type": "integer"
+                    },
+                    "service": {
+                        "type": "integer"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/BookingStatusEnum"
+                    },
+                    "source": {
+                        "$ref": "#/components/schemas/BookingSourceEnum"
+                    },
+                    "rescheduled_to": {
+                        "type": "integer",
+                        "nullable": true,
+                        "description": "Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada."
+                    },
+                    "token": {
+                        "type": "string",
+                        "readOnly": true
+                    }
+                },
+                "required": [
+                    "end",
+                    "id",
+                    "professional",
+                    "rescheduled_to",
+                    "service",
+                    "source",
+                    "start",
+                    "status",
+                    "timezone",
+                    "token"
+                ]
+            },
+            "PurposeEnum": {
+                "enum": [
+                    "customer_login",
+                    "first_booking"
+                ],
+                "type": "string",
+                "description": "* `customer_login` - customer_login\n* `first_booking` - first_booking"
             },
             "Recusa": {
                 "type": "object",
@@ -2588,7 +3571,8 @@
                         "type": "string"
                     },
                     "horizon_days": {
-                        "type": "integer"
+                        "type": "integer",
+                        "description": "Dias à frente, incluindo o último dia e hoje."
                     },
                     "days": {
                         "type": "array",
@@ -2632,6 +3616,21 @@
                     "timezone"
                 ]
             },
+            "StateEnum": {
+                "enum": [
+                    "pending",
+                    "queued",
+                    "sending",
+                    "unknown",
+                    "accepted",
+                    "delivered",
+                    "expired",
+                    "failed",
+                    "revoked"
+                ],
+                "type": "string",
+                "description": "* `pending` - pending\n* `queued` - queued\n* `sending` - sending\n* `unknown` - unknown\n* `accepted` - accepted\n* `delivered` - delivered\n* `expired` - expired\n* `failed` - failed\n* `revoked` - revoked"
+            },
             "Tenant": {
                 "type": "object",
                 "description": "O que a SPA precisa no boot: quem é a barbearia do host, os tokens do tema e até\nquantos dias à frente o cliente marca (`booking_horizon_days`, o seletor de dias).",
@@ -2656,14 +3655,54 @@
                         "type": "integer",
                         "readOnly": true,
                         "title": "Horizonte (dias)"
+                    },
+                    "customer_verification": {
+                        "type": "boolean",
+                        "readOnly": true
                     }
                 },
                 "required": [
                     "booking_horizon_days",
+                    "customer_verification",
                     "name",
                     "slug",
                     "theme",
                     "timezone"
+                ]
+            },
+            "Thread": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "sender": {
+                        "type": "string"
+                    },
+                    "paused": {
+                        "type": "string"
+                    },
+                    "assigned_to": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "recent": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Entry"
+                        }
+                    }
+                },
+                "required": [
+                    "assigned_to",
+                    "id",
+                    "paused",
+                    "recent",
+                    "revision",
+                    "sender"
                 ]
             },
             "User": {

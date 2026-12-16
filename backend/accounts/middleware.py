@@ -29,6 +29,10 @@ class TenantSessionMiddleware:
         if user is not None and user.is_authenticated:
             tenant = current_tenant()
             expected = None if tenant is None else tenant.pk
-            if user.tenant_id != expected:
+            identity = request.session.get("verified_customer")
+            if user.tenant_id != expected or (
+                identity is not None
+                and (user.role != "client" or user.customer_session_id != identity)
+            ):
                 logout(request)
         return self.get_response(request)

@@ -80,7 +80,9 @@ class SlotDaysSerializer(serializers.Serializer[Any]):
     """Resposta de `GET /slots/days` (#40): só leitura, montada pela view."""
 
     timezone = serializers.CharField()
-    horizon_days = serializers.IntegerField()
+    horizon_days = serializers.IntegerField(
+        help_text="Dias à frente, incluindo o último dia e hoje."
+    )
     days = serializers.ListField(child=serializers.DateField())
 
 
@@ -168,13 +170,11 @@ class HorarioDaReservaSerializer(serializers.Serializer[Booking]):
         return fim.astimezone(reserva.tenant.tzinfo).isoformat()
 
 
-class BookingSerializer(HorarioDaReservaSerializer):
-    """Uma reserva como a API a mostra: horário no fuso da barbearia, ids de profissional e
-    serviço (o front já tem o catálogo) e o cliente."""
+class PublicBookingSerializer(HorarioDaReservaSerializer):
+    """Dados da reserva, sem perfil do titular do telefone."""
 
     professional = serializers.IntegerField(source="professional_id")
     service = serializers.IntegerField(source="service_id")
-    customer = BookingCustomerSerializer()
     status = serializers.ChoiceField(choices=BookingStatus.choices)
     source = serializers.ChoiceField(choices=BookingSource.choices)  # type: ignore[assignment]
     rescheduled_to = serializers.IntegerField(
@@ -184,9 +184,14 @@ class BookingSerializer(HorarioDaReservaSerializer):
     )
 
 
-class BookingWithTokenSerializer(BookingSerializer):
-    """Resposta de criar e remarcar: a reserva mais o token do link "meu horário" (ADR 0005),
-    que a view passa em `context["token"]`."""
+class BookingSerializer(PublicBookingSerializer):
+    """Apenas para a equipe autorizada a consultar esta agenda."""
+
+    customer = BookingCustomerSerializer()
+
+
+class PublicBookingWithTokenSerializer(PublicBookingSerializer):
+    """Resposta da criação pública e da remarcação pelo link."""
 
     token = serializers.SerializerMethodField()
 
@@ -194,6 +199,12 @@ class BookingWithTokenSerializer(BookingSerializer):
     def get_token(self, reserva: Booking) -> str:
         token: str = self.context["token"]
         return token
+
+
+class BookingWithTokenSerializer(PublicBookingWithTokenSerializer):
+    """Detalhe e remarcação por sessão da equipe."""
+
+    customer = BookingCustomerSerializer()
 
 
 class BookingRepetidaSerializer(HorarioDaReservaSerializer):

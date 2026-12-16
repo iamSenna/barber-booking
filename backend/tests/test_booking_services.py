@@ -434,9 +434,10 @@ def test_remarcar_para_o_mesmo_horario_e_para_o_vizinho(
 ) -> None:
     reserva = reservar(guile, corte, "12:00")
 
-    # O horário que a própria reserva ocupava vaga na mesma transação.
+    # Repetir o mesmo horário não gera outra reserva.
     mesma = remarcar_reserva(reserva, utc("12:00"), agora=CEDO)
-    assert mesma.slot == faixa("12:00", "12:30") and mesma.pk != reserva.pk
+    assert mesma.slot == faixa("12:00", "12:30") and mesma.pk == reserva.pk
+    assert Booking.objects.count() == 1
     # Cruzando o próprio horário também.
     vizinha = remarcar_reserva(mesma, utc("12:15"), agora=CEDO)
     assert vizinha.slot == faixa("12:15", "12:45")

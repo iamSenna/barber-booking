@@ -75,13 +75,13 @@ def test_lista_so_os_dias_com_janela_no_horizonte(guile: Professional, corte: Se
     assert corpo["timezone"] == "America/Sao_Paulo" and corpo["horizon_days"] == 14
     lista = dias(corpo)
     esperado = [
-        hoje() + timedelta(days=i) for i in range(14) if (hoje() + timedelta(days=i)).weekday() != 6
+        hoje() + timedelta(days=i) for i in range(15) if (hoje() + timedelta(days=i)).weekday() != 6
     ]
     assert lista == esperado
 
 
 def test_horizonte_comeca_hoje_no_fuso_da_barbearia(ryu: Tenant, corte: Service) -> None:
-    # Janela todo dia: o primeiro é hoje e o último é hoje + horizonte - 1.
+    # Janela todo dia: o primeiro é hoje e o último é hoje + horizonte.
     profissional = Professional.objects.create(display_name="Ken")
     semana(profissional, range(7))
     ryu.timezone = "Pacific/Kiritimati"  # UTC+14: a data local quase sempre difere da de SP
@@ -90,8 +90,8 @@ def test_horizonte_comeca_hoje_no_fuso_da_barbearia(ryu: Tenant, corte: Service)
 
     lista = dias(consulta(corte))
 
-    assert lista[0] == local and lista[-1] == local + timedelta(days=13)
-    assert len(lista) == 14
+    assert lista[0] == local and lista[-1] == local + timedelta(days=14)
+    assert len(lista) == 15
 
 
 def test_excecao_que_fecha_o_dia_tira_da_lista(guile: Professional, corte: Service) -> None:
@@ -188,3 +188,16 @@ def test_nao_cruza_barbearias_e_host_da_plataforma(ryu: Tenant, corte: Service) 
 
     resposta = Api("localhost").get(f"{URL}?service={corte.pk}")
     assert resposta.status_code == 404 and resposta.json()["code"] == "platform_host"
+
+
+@pytest.mark.parametrize("horizonte", [1, 30])
+def test_ultimo_dia_igual_nos_dois_endpoints(ryu: Tenant, corte: Service, horizonte: int) -> None:
+    ryu.booking_horizon_days = horizonte
+    ryu.save()
+    semana(Professional.objects.create(display_name="Ken"), range(7))
+    ultimo = hoje() + timedelta(days=horizonte)
+    lista = dias(consulta(corte))
+    assert lista[-1] == ultimo and len(lista) == horizonte + 1
+    url = f"/api/v1/slots?service={corte.pk}&day="
+    assert Api(RYU).get(url + ultimo.isoformat()).json()["slots"]
+    assert not Api(RYU).get(url + (ultimo + timedelta(days=1)).isoformat()).json()["slots"]
