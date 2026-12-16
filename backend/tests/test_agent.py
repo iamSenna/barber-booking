@@ -265,6 +265,7 @@ def test_handoff(bot: Chat, dono_ryu: User, barbeiro_ryu: User, cliente_ryu: Use
     assert staff.post(path, take).status_code == 204
     assert owner.post(path, take).status_code == 409
     assert owner.post(path, dict(action="resume", revision=info["revision"] + 1)).status_code == 204
+    bot.now += timedelta(seconds=1)
     bot.say(yes(old))
     assert not Booking.all_tenants.exists()
     assert bot.say(ASK).proposal
@@ -464,3 +465,103 @@ def test_identity_changed_before_confirmation(bot: Chat, cliente_ryu: User) -> N
     cliente_ryu.save()
     assert "mudaram" in bot.say(yes(order)).answer
     assert not Booking.all_tenants.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_web_write_with_agent_identity_lock(
+    bot: Chat, ryu: Tenant, guile: Professional, corte: Service, cliente_ryu: User
+) -> None:
+    from threading import Event
+
+    from django.db import connection, transaction
+
+    from scheduling.services import criar_reserva
+
+    chat = bot.receive(ASK)
+    agenda_locked, customer_locked = Event(), Event()
+
+    def web() -> int:
+        try:
+            with tenant_context(ryu), transaction.atomic():
+                Professional.objects.select_for_update().get(pk=guile.pk)
+                agenda_locked.set()
+                assert customer_locked.wait(10)
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '2s'")
+                return int(
+                    criar_reserva(
+                        professional=guile,
+                        service=corte,
+                        phone=cliente_ryu.phone,
+                        inicio=datetime(2027, 1, 4, 12, tzinfo=UTC),
+                    ).reserva.pk
+                )
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(1) as pool:
+        result = pool.submit(web)
+        assert agenda_locked.wait(10)
+        with tenant_context(ryu), transaction.atomic():
+            assert engine.customer(chat) == cliente_ryu
+            customer_locked.set()
+            assert result.result(10) == Booking.objects.get().pk
+
+
+def test_composite_names(bot: Chat, ryu: Tenant, guile: Professional) -> None:
+    with tenant_context(ryu):
+        Service.objects.create(name="Barba", price="25", duration_minutes=30)
+        combo = Service.objects.create(name="Corte e Barba", price="50", duration_minutes=60)
+        Professional.objects.create(display_name="Ana")
+        guile.display_name = "Ana Maria"
+        guile.save()
+    assert not bot.say("Marcar corte ou corte e barba amanhã às 9h").proposal
+    assert not bot.say("Marcar corte e barba com Ana ou Ana Maria amanhã às 9h").proposal
+    proposal = bot.say("Marcar corte e barba com Ana Maria amanhã às 9h")
+    assert proposal.proposal["service"] == combo.pk
+    assert proposal.proposal["professional"] == guile.pk
+    assert bot.say(yes(proposal)).booking_id
+
+
+def test_late_manual_message(bot: Chat, dono_ryu: User) -> None:
+    chat = bot.receive("falar com o barbeiro")
+    owner = Api(RYU, dono_ryu)
+    path = f"{PATH}/{chat.pk}/control"
+    bot.now += timedelta(seconds=20)
+    assert owner.post(path, dict(action="resume", revision=chat.revision)).status_code == 204
+    for delay in (10, 0):
+        event = incoming(
+            bot.c,
+            sender=TELEFONE,
+            external_id=str(uuid4()),
+            text=ASK,
+            timestamp=int(bot.now.timestamp()) - delay,
+        )
+        assert post(bot.c, event) == 200
+        turn = Turn.all_tenants.latest("pk")
+        assert turn.state == "manual" and not turn.due and not turn.started_at
+    bot.now += timedelta(seconds=1)
+    assert bot.say(ASK).proposal
+
+
+def test_select_beyond_first_ten(
+    bot: Chat, ryu: Tenant, guile: Professional, corte: Service
+) -> None:
+    from scheduling.services import criar_reserva
+
+    with tenant_context(ryu):
+        for i in range(11):
+            last = criar_reserva(
+                professional=guile,
+                service=corte,
+                phone=TELEFONE,
+                inicio=datetime(2027, 1, 4, 12, tzinfo=UTC)
+                + timedelta(weeks=i // 6, minutes=i % 6 * 30),
+            ).reserva
+        Booking.objects.filter(pk=last.pk).update(id=100001)
+    assert "#100_001" not in bot.say("meus horários").answer
+    assert not bot.say("cancelar #100_001", "+5511988881234").proposal
+    assert bot.say("cancelar #100001").tool == "private"
+    proposal = bot.say("cancelar #100_001")
+    assert "#100_001" in proposal.answer
+    assert bot.say(yes(proposal)).booking_id == 100001

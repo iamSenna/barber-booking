@@ -383,3 +383,17 @@ def test_access_and_consent_scope(customer: Api, ken: Tenant) -> None:
     for model in (AccessCode, Consent):
         with pytest.raises(IntegrityError), transaction.atomic():
             model.all_tenants.update(customer_id=other.pk)
+
+
+@pytest.mark.parametrize("original", ["", "Nome existente"])
+def test_verified_booking_only_completes_blank_name(
+    cliente_ryu: User, transport: Mock, original: str
+) -> None:
+    cliente_ryu.name = original
+    cliente_ryu.save()
+    api = Api(RYU)
+    data = deliver(begin(api), transport)
+    expected = original or "Cliente"
+    assert api.post(VERIFY, {**data, "name": "Cliente"}).json()["name"] == expected
+    cliente_ryu.refresh_from_db()
+    assert cliente_ryu.name == expected

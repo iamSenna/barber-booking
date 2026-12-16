@@ -32,21 +32,36 @@ def money(s: Service) -> str:
     return f"R$ {s.price:.2f}".replace(".", ",")
 
 
+def reference(b: Booking) -> str:
+    # Seis dígitos consecutivos são reservados ao filtro de códigos de acesso.
+    return f"#{b.pk}" if b.pk < 100_000 else f"#{b.pk:_}"
+
+
 def describe(b: Booking) -> str:
     local = b.slot.lower.astimezone(require_tenant().tzinfo)
-    return f"#{b.pk} · {b.service_label} com {b.professional_label} em {local:%d/%m/%Y às %H:%M}"
+    return (
+        f"{reference(b)} · {b.service_label} com {b.professional_label} "
+        f"em {local:%d/%m/%Y às %H:%M}"
+    )
 
 
-def mine(actor: User | None) -> list[Booking]:
+def mine(actor: User | None, selected: str = "") -> list[Booking]:
     if not actor:
         return []
-    return list(
+    bookings = (
         Booking.objects.filter(
             customer=actor, status__in=ACTIVE_STATUSES, slot__startswith__gte=timezone.now()
         )
         .select_related("professional", "service")
-        .order_by("slot")[:10]
+        .order_by("slot")
     )
+    if selected:
+        if not selected.isascii() or not selected.isdecimal() or len(selected) > 19:
+            return []
+        if not 0 < int(selected) < 2**63:
+            return []
+        return list(bookings.filter(pk=int(selected)))
+    return list(bookings[:10])
 
 
 def show(items: list[Booking]) -> str:
@@ -183,8 +198,22 @@ def confirm(chat: Conversation, t: Turn, text: str, actor: User | None) -> str:
     return f"{status}! {describe(result)}"
 
 
-def named(text: str, name: str) -> bool:
-    return re.search(r"(?<!\w)" + re.escape(fold(name)) + r"(?!\w)", fold(text)) is not None
+def named(text: str, names: list[str]) -> set[str]:
+    """Descarte nomes embutidos em outro, mas preserve menções independentes."""
+    msg = fold(text)
+    spans = [
+        (match.start(), match.end(), name)
+        for name in names
+        for match in re.finditer(r"(?<!\w)" + re.escape(fold(name)) + r"(?!\w)", msg)
+    ]
+    matches = set()
+    previous_start = end = -1
+    for start, stop, name in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if stop > end or (stop == end and start == previous_start):
+            matches.add(name)
+            previous_start = start
+            end = stop
+    return matches
 
 
 def respond(chat: Conversation, t: Turn, intent: Intent, text: str, actor: User | None) -> str:
@@ -227,13 +256,14 @@ def respond(chat: Conversation, t: Turn, intent: Intent, text: str, actor: User 
     hour = intent.hour or prev.get("hour", "")
     old = None
     if action in ("cancel", "move"):
-        items = mine(actor)
-        ids = re.findall(r"#(\d+)", text)
-        selected = ids[0] if len(ids) == 1 else str(prev.get("original") or "")
+        ids = re.findall(r"#([0-9]{1,3}(?:_[0-9]{3})+|[0-9]+)(?!\w)", text)
+        selected = ids[0].replace("_", "") if len(ids) == 1 else str(prev.get("original") or "")
+        items = mine(actor, selected)
         if not selected and len(items) == 1:
             selected = str(items[0].pk)
         old = next((b for b in items if str(b.pk) == selected), None)
-        if not old or len(ids) > 1:
+        if not old or len(ids) > 1 or text.count("#") != len(ids):
+            items = mine(actor)
             chat.draft = dict(action=action, updated=now.isoformat(), day=day, hour=hour)
             return show(items) + ("\nQual reserva? Responda com # e o número." if items else "")
         service = old.service
@@ -241,7 +271,8 @@ def respond(chat: Conversation, t: Turn, intent: Intent, text: str, actor: User 
     else:
         if not menu:
             return "Não há serviços disponíveis. Você pode pedir para falar com o barbeiro."
-        candidates = [s for s in menu if named(text, s.name)]
+        services_named = named(text, [s.name for s in menu])
+        candidates = [s for s in menu if s.name in services_named]
         if not candidates and prev.get("service"):
             candidates = [s for s in menu if s.pk == prev["service"]]
         if not candidates and len(menu) == 1:
@@ -256,7 +287,8 @@ def respond(chat: Conversation, t: Turn, intent: Intent, text: str, actor: User 
         people = list(staff)
         if not people:
             return "Não há profissional disponível para esse serviço."
-        matches = [p for p in people if named(text, p.display_name)]
+        professionals_named = named(text, [p.display_name for p in people])
+        matches = [p for p in people if p.display_name in professionals_named]
         if not matches and prev.get("professional"):
             matches = [p for p in people if p.pk == prev["professional"]]
         if not matches and len(people) == 1:
@@ -318,8 +350,9 @@ def respond(chat: Conversation, t: Turn, intent: Intent, text: str, actor: User 
     )
     t.tool = "propose_" + action
     origin = f"De {describe(old)}\nPara " if action == "move" and old else ""
+    target = f" {reference(old)}" if action == "cancel" and old else ""
     return (
-        f"{ACTION[action]} · {service.name} com {prof.display_name} · {money(service)}\n"
+        f"{ACTION[action]}{target} · {service.name} com {prof.display_name} · {money(service)}\n"
         f"{origin}{start:%d/%m/%Y às %H:%M} ({require_tenant().timezone})\n"
         f"Confirma? Responda SIM {ref.upper()} em até 5 minutos ou NÃO."
     )

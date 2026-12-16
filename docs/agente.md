@@ -14,11 +14,13 @@ A automação começa desligada. Cada barbearia habilitada usa uma conexão excl
 | “Cancelar #42” | Pede confirmação da reserva selecionada. |
 | “Quero falar com o barbeiro” | Pausa a automação e sinaliza o pedido na aba **Conversas**. |
 
+Use a referência como aparece na mensagem, inclusive os separadores em números longos (por exemplo, #100_001). É possível indicar diretamente uma reserva sua mesmo fora das dez primeiras. Sequências de seis dígitos sem separadores são protegidas pelo filtro de códigos.
+
 Para alterar a agenda, o cliente responde com `SIM` seguido da referência exibida, por exemplo `SIM A12BC3`. A proposta vale cinco minutos. `NÃO` descarta o pedido. A referência identifica a proposta e não serve para login. Um “sim” isolado não grava uma alteração. Ao mudar os dados, confira o novo resumo. O preço é o do catálogo atual. O aceite de uma proposta pelo transporte é necessário para executar a confirmação.
 
 A aplicação obtém a barbearia da conexão autenticada e a identidade do remetente do evento assinado. Exige número pessoal válido, recusa contas inativas e de equipe e consulta reservas somente do titular. A primeira reserva por esse canal pode criar uma conta de cliente sem senha e sem nome. O cliente não altera o número pelo texto. Para trocar de titularidade, procure a equipe.
 
-**Atendimento humano.** Donos e profissionais acessam `/painel?tab=conversas`. Use **Atualizar** para consultar as mensagens mais recentes, o estado do envio e os pedidos de atendimento. **Assumir conversa** interrompe a automação. A equipe responde pelo WhatsApp conectado da barbearia. **Devolver ao agente** descarta propostas anteriores e só permite processar novas mensagens. Não há retomada por tempo. Uma mensagem já submetida ao provedor não pode ser recolhida. A API da equipe usa `GET /api/v1/conversations` e `POST /api/v1/conversations/{id}/control` com sessão, CSRF, `action` (`take` ou `resume`) e `revision`. Uma versão desatualizada recebe 409.
+**Atendimento humano.** Donos e profissionais acessam `/painel?tab=conversas`. Use **Atualizar** para consultar as mensagens mais recentes, o estado do envio e os pedidos de atendimento. **Assumir conversa** interrompe a automação. A equipe responde pelo WhatsApp conectado da barbearia. **Devolver ao agente** descarta propostas anteriores e só permite processar novas mensagens. Mensagens atrasadas com horário de entrada no canal anterior ou igual ao segundo da devolução ficam no histórico manual. Não há retomada por tempo. Uma mensagem já submetida ao provedor não pode ser recolhida. A API da equipe usa `GET /api/v1/conversations` e `POST /api/v1/conversations/{id}/control` com sessão, CSRF, `action` (`take` ou `resume`) e `revision`. Uma versão desatualizada recebe 409.
 
 ## Demonstração local
 

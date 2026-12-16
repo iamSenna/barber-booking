@@ -48,19 +48,30 @@ def receive(event: Event) -> None:
         return
     chat, _ = Conversation.objects.get_or_create(channel=event.channel, sender=event.sender)
     chat.save(update_fields=["updated_at"])
-    manual = bool(chat.paused)
+    # Eventos assinados têm precisão de um segundo. Na fronteira da retomada,
+    # preservar a mensagem no histórico sem lhe atribuir uma ação automática.
+    manual = (
+        bool(chat.paused)
+        or Turn.objects.filter(
+            conversation=chat,
+            revision=chat.revision,
+            tool="resume",
+            created_at__gte=event.occurred_at,
+        ).exists()
+    )
     handoff = not manual and model.control(event.text) == "human"
     if handoff:
         change(chat, "customer")
+        manual = True
     Turn.objects.create(
         conversation=chat,
         event=event,
         revision=chat.revision,
-        state="manual" if chat.paused else "pending",
+        state="manual" if manual else "pending",
         tool="human" if handoff else "",
-        due=None if chat.paused else timezone.now(),
+        due=None if manual else timezone.now(),
     )
-    if not chat.paused:
+    if not manual:
         transaction.on_commit(lambda: publish_chat(chat.tenant_id, chat.pk), robust=True)
 
 
@@ -106,8 +117,11 @@ def locked(pk: int) -> Conversation | None:
 
 
 def customer(chat: Conversation) -> User | None:
+    # Permitir o KEY SHARE da FK da reserva enquanto o site detém a agenda.
     return (
-        User.objects.select_for_update().filter(tenant=require_tenant(), phone=chat.sender).first()
+        User.objects.select_for_update(no_key=True)
+        .filter(tenant=require_tenant(), phone=chat.sender)
+        .first()
     )
 
 

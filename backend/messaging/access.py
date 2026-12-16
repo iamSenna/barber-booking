@@ -190,6 +190,17 @@ def consume(challenge: UUID, digits: str, phone: str, purpose: str, name: str = 
             phone, None, tenant=require_tenant(), name=name, role=Role.CLIENT
         )
         code.customer_id = user.pk
+    elif purpose == "first_booking" and name and not user.name:
+        # O WhatsApp pode ter criado a conta apenas com o número.
+        User.objects.filter(
+            tenant=require_tenant(),
+            pk=user.pk,
+            phone=phone,
+            role=Role.CLIENT,
+            is_active=True,
+            name="",
+        ).update(name=name)
+        user.refresh_from_db(fields=["name"])
     Consent.objects.create(
         customer_id=user.pk,
         phone_hash=code.phone_hash,
