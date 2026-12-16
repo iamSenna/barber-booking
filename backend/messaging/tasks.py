@@ -57,7 +57,7 @@ def request(
         if response.status not in (200, 202):
             return response.status, {}
         raw = response.read(4097)
-        if len(raw) > 4096:
+        if len(raw) > 4096 or response.length not in (0, None):
             raise ValueError
         data = json.loads(raw)
         if not isinstance(data, dict):

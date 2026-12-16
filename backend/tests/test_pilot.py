@@ -162,3 +162,16 @@ def test_real_configuration_checks_without_network(
     monkeypatch.setattr(settings, "ALLOWED_HOSTS", ["localhost"])
     with pytest.raises(CommandError):
         report(False, "preflight")
+
+
+def test_inflight_inbound_after_deadline_is_not_acknowledged(
+    pilot: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stamp = int(timezone.now().timestamp()) - 2
+    first = incoming(pilot, sender=TELEFONE, timestamp=stamp)
+    assert post(pilot, first) == 200
+    monkeypatch.setattr(settings, "PILOT_END", str(stamp + 1))
+    assert post(pilot, first) == 200
+    late = incoming(pilot, sender=TELEFONE, timestamp=stamp, external_id=str(uuid4()))
+    assert post(pilot, late) == 409
+    assert Event.all_tenants.count() == 1

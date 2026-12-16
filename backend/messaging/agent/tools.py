@@ -33,8 +33,8 @@ def money(s: Service) -> str:
 
 
 def reference(b: Booking) -> str:
-    # Seis dígitos consecutivos são reservados ao filtro de códigos de acesso.
-    return f"#{b.pk}" if b.pk < 100_000 else f"#{b.pk:_}"
+    # Separar milhares para que ID e dia juntos não pareçam um código de acesso.
+    return f"#{b.pk:_}"
 
 
 def describe(b: Booking) -> str:

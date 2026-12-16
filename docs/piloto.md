@@ -42,7 +42,7 @@ A primeira confirmação pode criar o cliente sem nome. O painel indica a origem
 
 ## Evidência e parada
 
-Aguarde os recibos e a conclusão dos callbacks. Execute, no mesmo ambiente privado, mantendo as variáveis da janela.
+Aguarde os recibos e a conclusão dos callbacks. Depois do encerramento da janela, uma nova mensagem em trânsito recebe 409 para permanecer pendente de revisão no transporte. Recibos e repetições de eventos já persistidos continuam sendo reconhecidos. Execute, no mesmo ambiente privado, mantendo as variáveis da janela.
 
 ```sh
 umask 077

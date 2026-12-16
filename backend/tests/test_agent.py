@@ -200,7 +200,9 @@ def test_limits(bot: Chat, monkeypatch: pytest.MonkeyPatch) -> None:
     assert not Booking.all_tenants.exists()
 
 
-@pytest.mark.parametrize("problem", ["unavailable", "foreign", "excess", "fake_confirm", "ok"])
+@pytest.mark.parametrize(
+    "problem", ["unavailable", "foreign", "excess", "fake_confirm", "truncated", "ok"]
+)
 def test_model(bot: Chat, monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
     for name, value in dict(
         AGENT_MODEL="synthetic",
@@ -220,6 +222,7 @@ def test_model(bot: Chat, monkeypatch: pytest.MonkeyPatch, problem: str) -> None
     if problem == "fake_confirm":
         intent["action"] = "confirm"
     response = connection.return_value.getresponse.return_value
+    response.length = 5 if problem == "truncated" else 0
     response.status = 502 if problem == "unavailable" else 200
     response.read.return_value = json.dumps(
         dict(
@@ -565,3 +568,24 @@ def test_select_beyond_first_ten(
     proposal = bot.say("cancelar #100_001")
     assert "#100_001" in proposal.answer
     assert bot.say(yes(proposal)).booking_id == 100001
+
+
+@pytest.mark.parametrize("pk", [1234, 12345])
+def test_reference_before_date(
+    bot: Chat, pk: int, guile: Professional, corte: Service, ryu: Tenant
+) -> None:
+    from scheduling.services import criar_reserva
+
+    with tenant_context(ryu):
+        booking = criar_reserva(
+            professional=guile,
+            service=corte,
+            phone=TELEFONE,
+            inicio=datetime(2027, 1, 4, 12, tzinfo=UTC),
+        ).reserva
+        Booking.objects.filter(pk=booking.pk).update(id=pk)
+    ref = f"#{pk:_}"
+    assert ref in bot.say("meus horários").answer
+    move = bot.say(f"remarcar {ref} 04/01 às 10h")
+    assert move.proposal["original"] == pk
+    assert bot.say(yes(move)).booking_id

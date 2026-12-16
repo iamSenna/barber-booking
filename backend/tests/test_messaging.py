@@ -412,3 +412,28 @@ def test_postgres_down_is_retryable(
         assert post(c, data) == 503
     assert not Event.all_tenants.exists()
     assert post(c, data) == 200
+
+
+def test_truncated_acceptance_requires_lookup(
+    job: Dispatch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connection = Mock()
+    monkeypatch.setattr("messaging.tasks.http.client.HTTPConnection", connection)
+    response = connection.return_value.getresponse.return_value
+    response.status = 202
+    response.length = 3
+    response.read.return_value = json.dumps(
+        dict(key=str(job.key), state="accepted", message_id=str(uuid4()))
+    ).encode()
+    tasks.deliver(job.tenant_id, job.pk)
+    job.refresh_from_db()
+    assert not job.message_id and job.due and job.state == "pending"
+    response.length = 0
+    Dispatch.all_tenants.filter(pk=job.pk).update(due=timezone.now())
+    tasks.deliver(job.tenant_id, job.pk)
+    assert connection.return_value.request.call_args.args[:2] == (
+        "GET",
+        f"/v1/messages/by-key/{job.key}",
+    )
+    job.refresh_from_db()
+    assert job.message_id and job.state == "accepted"

@@ -163,7 +163,7 @@ def predict(text: str, today: date) -> Intent:
         )
         res = conn.getresponse()
         raw = res.read(16385)
-        if res.status != 200 or len(raw) > 16384:
+        if res.status != 200 or len(raw) > 16384 or res.length not in (0, None):
             raise ValueError
         response = json.loads(raw)
         entry = response["choices"][0]

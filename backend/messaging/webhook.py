@@ -14,7 +14,7 @@ from django.http import HttpRequest, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from messaging.pilot import permits
+from messaging.pilot import permits, window
 from tenants import current_tenant, tenant_context
 
 from .agent.model import PROTECTED, control, sensitive
@@ -68,6 +68,10 @@ def persist(channel: Channel, data: dict[str, Any]) -> JsonResponse:
         return receipt if old.fingerprint == digest else conflict
     if kind == "message":
         if not permits(extra["sender"], datetime.fromtimestamp(stamp, UTC)):
+            # Não confirmar como entregue uma entrada em trânsito ao fechar a janela.
+            pilot = window()
+            if pilot and not pilot.current():
+                return conflict
             return receipt
         existing = Event.objects.filter(channel=channel, external_id=extra["external_id"]).first()
         if existing:
