@@ -85,7 +85,13 @@ function Reservation({ item, group, reload }: { item: Booking; group: Group; rel
       await ensureCsrfCookie();
       if (action === "send-link") {
         const result = await call(() => api.POST("/api/v1/bookings/me/{id}/send-link", { params }));
-        setNotice(result.state === "delivered" ? "Link entregue." : "Pedido de envio registrado. Confira seu WhatsApp.");
+        if (["failed", "expired", "revoked"].includes(result.state ?? "")) {
+          setError("O link não foi enviado. Você pode fazer um novo pedido.");
+        } else if (!result.state || result.state === "unknown") {
+          setNotice("Envio sem confirmação. Confira seu WhatsApp e fale com a barbearia antes de repetir.");
+        } else {
+          setNotice(result.state === "delivered" ? "Link entregue." : "Pedido de envio registrado. Confira seu WhatsApp.");
+        }
         setAction(null);
       } else if (action === "cancel") {
         await call(() => api.POST("/api/v1/bookings/me/{id}/cancel", { params }));

@@ -63,7 +63,7 @@ export function PhoneAccess({ booking = false }: { booking?: boolean }) {
           </p>
           <label className="field">
             <span>Código de 6 dígitos</span>
-            <input type="text" inputMode="numeric" autoComplete="one-time-code"
+            <input disabled={busy} type="text" inputMode="numeric" autoComplete="one-time-code"
               value={code} required pattern="[0-9]{6}" maxLength={6}
               onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
           </label>
@@ -72,12 +72,12 @@ export function PhoneAccess({ booking = false }: { booking?: boolean }) {
         <>
           {booking && <label className="field">
             <span>Seu nome</span>
-            <input autoComplete="name" value={name} maxLength={120}
+            <input disabled={busy} autoComplete="name" value={name} maxLength={120}
               onChange={(e) => setName(e.target.value)} required />
           </label>}
           <label className="field">
             <span>WhatsApp</span>
-            <input type="tel" autoComplete="tel" placeholder="(11) 99999-0000" value={phone}
+            <input disabled={busy} type="tel" autoComplete="tel" placeholder="(11) 99999-0000" value={phone}
               onChange={(e) => setPhone(e.target.value)} required />
           </label>
           <p className="muted">

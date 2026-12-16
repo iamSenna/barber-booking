@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import type { User } from "../api/client";
 import { PhoneAccess } from "../auth/PhoneAccess";
+import { useSession } from "../auth/session-context";
 import { SessionGate } from "../components/SessionGate";
 import { normalizePhone } from "../auth/phone";
 import {
@@ -71,7 +72,6 @@ function Flow({
   // `null`: ainda não escolheu; `ANY`: qualquer um que atenda (a API junta as agendas).
   const [professional, setProfessional] = useState<Professional | typeof ANY | null>(null);
   const [slot, setSlot] = useState<Slot | null>(null);
-  const [done, setDone] = useState<BookingResult | null>(null);
   const [step, setStep] = useState<Step>("service");
 
   const candidates = service ? eligibleProfessionals(service, catalog.professionals) : [];
@@ -111,26 +111,7 @@ function Flow({
     setService(null);
     setProfessional(null);
     setSlot(null);
-    setDone(null);
     setStep("service");
-  }
-
-  if (done && service) {
-    const who =
-      done.kind === "created"
-        ? catalog.professionals.find((p) => p.id === done.booking.professional)
-        : professional !== ANY
-          ? professional
-          : null;
-    return (
-      <Confirmation
-        result={done}
-        service={service}
-        professional={who ?? null}
-        timeZone={timeZone}
-        onRestart={restart}
-      />
-    );
   }
 
   return (
@@ -236,7 +217,7 @@ function Flow({
           slot={slot}
           timeZone={timeZone}
           onBack={back}
-          onDone={setDone}
+          onRestart={restart}
         />
       )}
     </section>
@@ -251,7 +232,8 @@ const STEP_LABELS: Record<Step, string> = {
 };
 
 function BookingDetails({ verify, ...props }: React.ComponentProps<typeof Details> & { verify: boolean }) {
-  if (!verify) return <Details {...props} />;
+  const session = useSession();
+  if (!verify) return <Details key={session.user?.id ?? "anonymous"} {...props} />;
   return (
     <SessionGate>
       {(user) => user ? <Details key={user.id} {...props} user={user} /> : (
@@ -273,16 +255,19 @@ function Details({
   slot,
   timeZone,
   onBack,
-  onDone,
+  onRestart,
 }: {
   service: Service;
   professional: Professional | null;
   slot: Slot;
   timeZone: string;
   onBack: () => void;
-  onDone: (result: BookingResult) => void;
+  onRestart: () => void;
   user?: User;
 }) {
+  // O link pertence ao formulário desta sessão. Ao sair, o componente é
+  // desmontado e até uma resposta tardia perde o acesso à tela.
+  const [done, setDone] = useState<BookingResult | null>(null);
   const verified = user?.role === "client";
   const [name, setName] = useState(verified ? user.name : "");
   const [phone, setPhone] = useState(verified ? user.phone : "");
@@ -292,6 +277,13 @@ function Details({
   const intent = useRef<{ body: string; key: string } | null>(null);
   const normalized = normalizePhone(phone);
   const valid = E164.test(normalized) && name.trim().length > 0;
+
+  if (done) {
+    return (
+      <Confirmation result={done} service={service} professional={professional}
+        timeZone={timeZone} onRestart={onRestart} />
+    );
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -313,7 +305,7 @@ function Details({
       if (intent.current?.body !== serialized) {
         intent.current = { body: serialized, key: crypto.randomUUID() };
       }
-      onDone(await createBooking(body, intent.current.key));
+      setDone(await createBooking(body, intent.current.key));
     } catch (failure) {
       setError(messageOf(failure));
     } finally {
@@ -422,7 +414,7 @@ function Confirmation({
   }
 
   return (
-    <section className="card">
+    <>
       <h1>{result.kind === "created" ? "Agendado!" : "Já estava marcado"}</h1>
       <p>
         {formatLongDate(booking.start, timeZone)} às {formatTime(booking.start, timeZone)}
@@ -458,6 +450,6 @@ function Confirmation({
       <button type="button" className="button button--ghost" onClick={onRestart}>
         Fazer outro agendamento
       </button>
-    </section>
+    </>
   );
 }

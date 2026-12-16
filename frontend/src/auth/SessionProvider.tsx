@@ -79,9 +79,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      await ensureCsrfCookie();
       const { response } = await api.POST("/api/v1/auth/logout");
-      // 204: saiu. 403: já não havia sessão. Qualquer outra coisa: a sessão continua.
-      if (!response.ok && response.status !== 403) return LOGOUT_ERROR;
+      if (response.status === 403) {
+        // Uma falha de CSRF também responde 403 e mantém a sessão no servidor.
+        const check = await api.GET("/api/v1/auth/me", { cache: "no-store" });
+        if (![401, 403].includes(check.response.status)) return LOGOUT_ERROR;
+      } else if (response.status !== 204) return LOGOUT_ERROR;
     } catch {
       return LOGOUT_ERROR;
     }

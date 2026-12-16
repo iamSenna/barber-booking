@@ -74,7 +74,12 @@ const MESSAGES: Record<string, string> = {
 function failure(response: Response, error: unknown): ApiFailure {
   const code = errorCode(error);
   if (response.status === 429) {
-    return new ApiFailure("Muitos pedidos em pouco tempo. Espere um minuto.", "rate_limit", 429);
+    const seconds = Number(response.headers?.get("Retry-After"));
+    const wait = Number.isSafeInteger(seconds) && seconds > 0
+      ? seconds % 60 === 0 ? (seconds === 60 ? "1 minuto" : (seconds / 60) + " minutos") : seconds + " s"
+      : null;
+    const advice = wait ? "Tente novamente em " + wait + "." : "Tente novamente mais tarde.";
+    return new ApiFailure("Muitos pedidos em pouco tempo. " + advice, "rate_limit", 429);
   }
   if (code && MESSAGES[code]) return new ApiFailure(MESSAGES[code], code, response.status);
   const detail =
