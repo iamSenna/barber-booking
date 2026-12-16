@@ -2,7 +2,7 @@
 # Restaura um backup do R2 no banco do ambiente: `restore.sh <nome-do-arquivo>` (veja a lista
 # com `rclone lsl "$BACKUP_REMOTE"`). Precisa da chave privada do age só na hora
 # (BACKUP_AGE_IDENTITY: caminho do arquivo, ou `-` para ler do stdin, como faz `make restore`)
-# e de api, worker e beat parados: o restore apaga e recria os objetos (`--clean`) dentro de
+# e de api, worker, worker-messaging, worker-agent e beat parados: o restore apaga e recria os objetos (`--clean`) dentro de
 # uma transação.
 #
 # O age garante que o arquivo foi cifrado para a nossa chave pública, não quem o cifrou:

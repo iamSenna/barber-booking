@@ -96,8 +96,16 @@ services:
 
   api:
     <<: *app-base
-    environment:
+    environment: &messaging-env
       <<: *app-env
+      PILOT_PHONE: "${PILOT_PHONE:-}"
+      PILOT_START: "${PILOT_START:-}"
+      PILOT_END: "${PILOT_END:-}"
+      AGENT_TENANTS: "${AGENT_TENANTS:-}"
+      CUSTOMER_CODE_KEY: "${CUSTOMER_CODE_KEY:-}"
+      REMINDERS_ENABLED: "${REMINDERS_ENABLED:-0}"
+      MESSAGING_URL: "${MESSAGING_URL:-}"
+      MESSAGING_CHANNELS_SECRET: "${MESSAGING_CHANNELS_SECRET:-[]}"
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}
       GUNICORN_THREADS: ${GUNICORN_THREADS:-2}
     healthcheck:
@@ -116,13 +124,58 @@ services:
         limits:
           memory: 512M
 
-  # Um worker por fila (ADR 0004). Só a `default` tem task hoje; `messaging` e `agent` entram
-  # na v0.3 copiando este serviço e trocando `-Q` e `-n`.
+  # Um worker por fila (ADR 0004).
   worker:
     <<: *app-base
     command: celery -A config worker -Q default -n default@%h --concurrency ${CELERY_CONCURRENCY:-2} --loglevel INFO
     healthcheck:
       test: ["CMD-SHELL", "celery -A config inspect ping -d default@$$HOSTNAME --timeout 10"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+
+  worker-messaging:
+    <<: *app-base
+    environment: *messaging-env
+    command: celery -A config worker -Q messaging -n messaging@%h --concurrency ${CELERY_CONCURRENCY:-2} --loglevel INFO
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping -d messaging@$$HOSTNAME --timeout 10"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+
+  worker-agent:
+    <<: *app-base
+    environment:
+      <<: *app-env
+      MESSAGING_URL: "${MESSAGING_URL:-}"
+      MESSAGING_CHANNELS_SECRET: "${MESSAGING_CHANNELS_SECRET:-[]}"
+      PILOT_PHONE: "${PILOT_PHONE:-}"
+      PILOT_START: "${PILOT_START:-}"
+      PILOT_END: "${PILOT_END:-}"
+      AGENT_TENANTS: "${AGENT_TENANTS:-}"
+      AGENT_MODEL: "${AGENT_MODEL:-local-pt}"
+      AGENT_ENDPOINT: "${AGENT_ENDPOINT:-}"
+      AGENT_API_KEY: "${AGENT_API_KEY:-}"
+      AGENT_INPUT_RATE: "${AGENT_INPUT_RATE:-0}"
+      AGENT_OUTPUT_RATE: "${AGENT_OUTPUT_RATE:-0}"
+      AGENT_CHAT_BUDGET: "${AGENT_CHAT_BUDGET:-0}"
+      AGENT_SHOP_BUDGET: "${AGENT_SHOP_BUDGET:-0}"
+      AGENT_CHAT_TURNS: "${AGENT_CHAT_TURNS:-30}"
+      AGENT_SHOP_TURNS: "${AGENT_SHOP_TURNS:-1000}"
+    command: celery -A config worker -Q agent -n agent@%h --concurrency ${CELERY_CONCURRENCY:-2} --loglevel INFO
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping -d agent@$$HOSTNAME --timeout 10"]
       interval: 60s
       timeout: 20s
       retries: 3
@@ -161,6 +214,9 @@ services:
       POOL_MODE: transaction
       MAX_CLIENT_CONN: ${PGBOUNCER_MAX_CLIENT_CONN:-200}
       DEFAULT_POOL_SIZE: ${PGBOUNCER_DEFAULT_POOL_SIZE:-20}
+      # Limitar a espera por uma conexão livre antes de expirar a sonda da API.
+      QUERY_WAIT_TIMEOUT: ${PGBOUNCER_QUERY_WAIT_TIMEOUT:-3}
+      SERVER_LOGIN_RETRY: "1"
       SERVER_RESET_QUERY: ""
     networks: [app, db]
     depends_on:
@@ -267,6 +323,7 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "rclone lsd $$BACKUP_REMOTE --max-depth 1 >/dev/null"]
       interval: 10m
+      start_interval: 10s
       timeout: 30s
       retries: 3
       start_period: 30s

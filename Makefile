@@ -1,5 +1,5 @@
 .PHONY: up down logs ps shell migrate psql openapi reset \
-	deploy infra-ps infra-logs infra-down infra-shell backup backups restore
+	infra-init infra-check infra-host infra-images infra-seed verify-backup deploy infra-ps infra-logs infra-down infra-shell backup backups restore
 
 up:
 	docker compose up -d --build
@@ -38,9 +38,28 @@ ENV ?= hml
 TAG ?=
 INFRA = docker compose -f infra/compose.yaml --env-file infra/$(ENV).env
 
+infra-init:
+	python3 infra/environment.py init "$(ENV)" --domain "$(DOMAIN)"
+
+infra-check:
+	python3 infra/environment.py check "$(ENV)"
+
+infra-host:
+	python3 infra/environment.py host "$(ENV)"
+
+infra-images:
+	python3 infra/environment.py images "$(ENV)" --first
+
+infra-seed: infra-check
+	$(INFRA) exec api python manage.py seed_ryu
+
+# Ensaio no computador do operador. A chave privada não sai da máquina.
+verify-backup:
+	@bash infra/verify-backup.sh "$(FILE)" "$(KEY)"
+
 deploy:
 	@test -n "$(TAG)" || { echo "uso: make deploy ENV=hml TAG=v0.2.0"; exit 1; }
-	infra/deploy.sh $(ENV) $(TAG)
+	infra/deploy.sh "$(ENV)" "$(TAG)"
 
 infra-ps:
 	$(INFRA) ps
@@ -63,10 +82,10 @@ backups:
 
 # Restaura FILE= (nome em `make backups`) com a chave privada do age em KEY= (arquivo local).
 # A chave entra pelo stdin do container (um arquivo 0600 do operador não seria legível pelo
-# usuário postgres do container) e nunca toca o disco da VM fora dele. Para a aplicação antes
-# e sobe de novo depois, mesmo que o restore falhe; o status final é o do restore.
+# usuário postgres do container) e nunca toca o disco da VM fora dele. A aplicação para antes.
+# O consumidor de mensagens fica parado até conciliar os envios após o restore.
 restore:
 	@test -n "$(FILE)" -a -n "$(KEY)" || { echo "uso: make restore ENV=hml FILE=barber-….dump.age KEY=/caminho/age-key.txt"; exit 1; }
-	$(INFRA) stop api worker beat
+	$(INFRA) stop api worker worker-messaging worker-agent beat
 	$(INFRA) run --rm --no-deps -T -e BACKUP_AGE_IDENTITY=- backup restore.sh $(FILE) < "$(KEY)"; rc=$$?; \
 	$(INFRA) up -d --wait api worker beat; exit $$rc

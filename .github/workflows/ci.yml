@@ -65,11 +65,11 @@ jobs:
           ruff format --check .
       - name: mypy
         run: mypy .
+      - name: Avaliações do agente com modelo simulado
+        run: pytest tests/test_agent.py
       - name: pytest
-        run: pytest
+        run: pytest --ignore=tests/test_agent.py
 
-  # O app React entra na issue #6. Até lá o job passa sem rodar nada, para o
-  # nome do check já existir na proteção da main.
   frontend:
     name: frontend
     runs-on: ubuntu-latest
@@ -78,25 +78,19 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: app
-        run: |
-          if [ -f package.json ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "Sem frontend/package.json ainda, nada a checar."; fi
-      - if: steps.app.outputs.exists == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - if: steps.app.outputs.exists == 'true'
-        run: npm ci
-      - if: steps.app.outputs.exists == 'true'
-        name: lint
+      - run: npm ci
+      - name: lint
         run: npm run lint
-      - if: steps.app.outputs.exists == 'true'
-        name: typecheck
+      - name: typecheck
         run: npm run typecheck
-      - if: steps.app.outputs.exists == 'true'
-        name: build
+      - name: testes de interface
+        run: npm test
+      - name: build
         run: npm run build
 
   # hml/prod (ADR 0004, #20): o compose resolve com o exemplo de ambiente, o Caddyfile é
@@ -107,17 +101,41 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: compose config
-        run: TAG=ci docker compose -f infra/compose.yaml --env-file infra/hml.env.example config --quiet
+        run: |
+          TAG=ci docker compose -f infra/compose.yaml --env-file infra/hml.env.example config --format json |
+            python3 -c '
+          import json, sys
+          services = json.load(sys.stdin)["services"]
+          api = services["api"]
+          assert "localhost" in api["environment"]["DJANGO_ALLOWED_HOSTS"].split(",")
+          sender = services["worker-messaging"]
+          assert "messaging" in sender["command"] and "healthcheck" in sender
+          assert "MESSAGING_CHANNELS_SECRET" in sender["environment"]
+          assert "MESSAGING_CHANNELS_SECRET" not in services["worker"]["environment"]
+          agent = services["worker-agent"]
+          assert "agent" in agent["command"] and "healthcheck" in agent
+          assert not agent["environment"]["AGENT_TENANTS"]
+          for key in ("PILOT_PHONE", "PILOT_START", "PILOT_END"):
+              assert all(service["environment"][key] == "" for service in (agent, sender, api))
+              assert key not in services["worker"]["environment"]
+          assert [k for k,v in services.items() if "AGENT_API_KEY" in v.get("environment",{})] == ["worker-agent"]
+          wait = int(services["pgbouncer"]["environment"]["QUERY_WAIT_TIMEOUT"])
+          assert 0 < wait < 5, "Espera do pool precisa caber na sonda da API"
+          '
       - name: shell dos scripts
         run: |
-          bash -n infra/deploy.sh
+          for f in infra/*.sh; do bash -n "$f"; done
           for f in infra/backup/*.sh; do sh -n "$f"; done
+      - name: verificações do ambiente único
+        run: python3 -m unittest discover -s infra/tests -v
       - name: build api
-        run: docker build -f backend/Dockerfile backend
+        run: docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "booking-ci-api:sha-${GITHUB_SHA:0:7}" -f backend/Dockerfile backend
       - name: build web (inclui caddy validate)
-        run: docker build -f frontend/Dockerfile .
+        run: docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "booking-ci-web:sha-${GITHUB_SHA:0:7}" -f frontend/Dockerfile .
       - name: build backup
-        run: docker build -f infra/backup/Dockerfile infra/backup
+        run: docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "booking-ci-backup:sha-${GITHUB_SHA:0:7}" -f infra/backup/Dockerfile infra/backup
+      - name: ensaio isolado com imagens locais
+        run: bash infra/test-stack.sh
 
   gitleaks:
     name: gitleaks

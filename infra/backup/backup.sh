@@ -20,7 +20,7 @@ pg_dump --format=custom --compress=6 --no-owner --no-privileges \
   | age -r "$BACKUP_AGE_RECIPIENT" -o "$tmp/$nome"
 
 rclone copyto "$tmp/$nome" "$BACKUP_REMOTE/$nome"
-rclone delete "$BACKUP_REMOTE" --min-age "${retencao}d"
+rclone delete "$BACKUP_REMOTE" --include "/${PGDATABASE}-????????T??????Z.dump.age" --min-age "${retencao}d"
 
-tamanho=$(stat -c %s "$tmp/$nome")
+tamanho=$(wc -c < "$tmp/$nome" | tr -d '[:space:]')
 echo "{\"level\":\"INFO\",\"logger\":\"backup\",\"message\":\"backup ok\",\"name\":\"$nome\",\"bytes\":$tamanho,\"retention_days\":$retencao}"
