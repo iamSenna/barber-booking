@@ -3,6 +3,11 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" = true && "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ ]] || exit 1
 export IMAGE_PREFIX=booking-ci TAG="sha-${GITHUB_SHA:0:7}"
+# Cada execução tem segredos próprios, sem credenciais externas ou valores do exemplo.
+DJANGO_SECRET_KEY=$(openssl rand -hex 32)
+POSTGRES_PASSWORD=$(openssl rand -hex 32)
+RABBITMQ_PASSWORD=$(openssl rand -hex 32)
+export DJANGO_SECRET_KEY POSTGRES_PASSWORD RABBITMQ_PASSWORD
 project="booking-ci-${GITHUB_RUN_ID}-$GITHUB_RUN_ATTEMPT"
 compose() {
   docker compose -p "$project" -f infra/compose.yaml --env-file infra/hml.env.example "$@"
