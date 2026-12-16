@@ -28,6 +28,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {name}
         </Link>
         <nav className="shell__nav" aria-label="Principal">
+          {tenant.status === "tenant" && tenant.tenant.customer_verification && !staff && <NavLink to="/meus-horarios">Meus horários</NavLink>}
           {staff && <NavLink to="/painel">Painel</NavLink>}
           {user && !onPainel && (
             <button

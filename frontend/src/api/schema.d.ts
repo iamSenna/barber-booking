@@ -4,6 +4,38 @@
  */
 
 export interface paths {
+    "/api/v1/auth/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_code_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/code/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_code_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/csrf": {
         parameters: {
             query?: never;
@@ -92,8 +124,8 @@ export interface paths {
         get: operations["bookings_list"];
         put?: never;
         /**
-         * Reservar (público)
-         * @description Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).
+         * Reservar pelo site ou pelo painel
+         * @description Com `customer_verification`, o site exige sessão verificada do telefone da reserva. O dono reserva em qualquer agenda da barbearia. Profissionais só podem reservar na própria agenda ativa (403 sem vínculo ou em outra agenda). 201 com o `token` do link, sem perfil. O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).
          */
         post: operations["bookings_create"];
         delete?: never;
@@ -135,7 +167,7 @@ export interface paths {
          * Cancelar (dono: qualquer; profissional: da própria agenda)
          * @description `/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
          *
-         *     - `POST /bookings`: público, cria (cliente pelo link; dono e profissional pelo painel).
+         *     - `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.
          *     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
          *       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
          *     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
@@ -161,9 +193,111 @@ export interface paths {
         put?: never;
         /**
          * Remarcar (dono: qualquer; profissional: da própria agenda)
-         * @description Cancela esta reserva e cria outra no novo horário; devolve a nova.
+         * @description Cria uma sucessora se o horário mudar. Para o mesmo início, mantém a atual.
          */
         post: operations["bookings_reschedule_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookings/{id}/send-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description `/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
+         *
+         *     - `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.
+         *     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
+         *       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
+         *     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
+         *       reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`
+         *       até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido
+         *       (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.
+         */
+        get: operations["booking_link_status"];
+        put?: never;
+        /**
+         * @description `/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
+         *
+         *     - `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.
+         *     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
+         *       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
+         *     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
+         *       reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`
+         *       até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido
+         *       (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.
+         */
+        post: operations["booking_link_send"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookings/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["bookings_me_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookings/me/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["bookings_me_cancel_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookings/me/{id}/reschedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["bookings_me_reschedule_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookings/me/{id}/send-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["bookings_me_send_link_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -221,7 +355,7 @@ export interface paths {
         put?: never;
         /**
          * Remarcar minha reserva (pelo token)
-         * @description Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo; o link antigo continua valendo e passa a abrir, cancelar e remarcar a reserva nova (decisão de 07/12).
+         * @description Mesmo prazo do cancelamento. Se o início mudar, devolve nova reserva e token. O link antigo segue a remarcação. Para o mesmo início, mantém a reserva atual.
          */
         post: operations["bookings_r_reschedule_create"];
         delete?: never;
@@ -304,6 +438,38 @@ export interface paths {
         patch: operations["catalog_services_partial_update"];
         trace?: never;
     };
+    "/api/v1/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["conversations_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["conversations_control_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -318,6 +484,22 @@ export interface paths {
         get: operations["health_retrieve"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["me_reminders_retrieve"];
+        put?: never;
+        post: operations["me_reminders_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -468,6 +650,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description * `take` - take
+         *     * `resume` - resume
+         * @enum {string}
+         */
+        ActionEnum: "take" | "resume";
         /** @description Uma janela da semana padrão (hora local da barbearia). */
         Availability: {
             readonly id: number;
@@ -509,10 +697,7 @@ export interface components {
             /** Motivo */
             note?: string;
         };
-        /**
-         * @description Uma reserva como a API a mostra: horário no fuso da barbearia, ids de profissional e
-         *     serviço (o front já tem o catálogo) e o cliente.
-         */
+        /** @description Apenas para a equipe autorizada a consultar esta agenda. */
         Booking: {
             id: number;
             /** Format: date-time */
@@ -522,11 +707,11 @@ export interface components {
             timezone: string;
             professional: number;
             service: number;
-            customer: components["schemas"]["BookingCustomer"];
             status: components["schemas"]["BookingStatusEnum"];
             source: components["schemas"]["BookingSourceEnum"];
             /** @description Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada. */
             rescheduled_to: number | null;
+            customer: components["schemas"]["BookingCustomer"];
         };
         /**
          * @description Pedido de reserva (`POST /bookings`): o que o cliente escolheu e quem ele é.
@@ -597,10 +782,7 @@ export interface components {
          * @enum {string}
          */
         BookingStatusEnum: "confirmed" | "pending_payment" | "cancelled" | "done" | "no_show";
-        /**
-         * @description Resposta de criar e remarcar: a reserva mais o token do link "meu horário" (ADR 0005),
-         *     que a view passa em `context["token"]`.
-         */
+        /** @description Detalhe e remarcação por sessão da equipe. */
         BookingWithToken: {
             id: number;
             /** Format: date-time */
@@ -610,12 +792,53 @@ export interface components {
             timezone: string;
             professional: number;
             service: number;
-            customer: components["schemas"]["BookingCustomer"];
             status: components["schemas"]["BookingStatusEnum"];
             source: components["schemas"]["BookingSourceEnum"];
             /** @description Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada. */
             rescheduled_to: number | null;
             readonly token: string;
+            customer: components["schemas"]["BookingCustomer"];
+        };
+        Choice: {
+            enabled: boolean;
+        };
+        CodeReceipt: {
+            /** Format: uuid */
+            challenge: string;
+        };
+        CodeRequest: {
+            phone: string;
+            purpose: components["schemas"]["PurposeEnum"];
+        };
+        CodeVerification: {
+            phone: string;
+            purpose: components["schemas"]["PurposeEnum"];
+            /** Format: uuid */
+            challenge: string;
+            code: string;
+            name?: string;
+        };
+        Control: {
+            action: components["schemas"]["ActionEnum"];
+            revision: number;
+        };
+        /** @description Dados da reserva, sem perfil do titular do telefone. */
+        CustomerBooking: {
+            id: number;
+            /** Format: date-time */
+            readonly start: string;
+            /** Format: date-time */
+            readonly end: string;
+            timezone: string;
+            professional: number;
+            service: number;
+            status: components["schemas"]["BookingStatusEnum"];
+            source: components["schemas"]["BookingSourceEnum"];
+            /** @description Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada. */
+            rescheduled_to: number | null;
+            service_label: string;
+            professional_label: string;
+            rescheduled: boolean;
         };
         /**
          * @description Corpo padrão das respostas só com mensagem (`{"detail": "..."}`).
@@ -626,6 +849,13 @@ export interface components {
         Detail: {
             detail: string;
             code?: string;
+        };
+        Entry: {
+            /** Format: date-time */
+            created_at: string;
+            readonly message: string;
+            answer: string;
+            readonly delivery: string;
         };
         Health: {
             status: components["schemas"]["HealthStateEnum"];
@@ -641,10 +871,16 @@ export interface components {
          * @enum {string}
          */
         HealthStateEnum: "ok" | "error";
+        LinkDelivery: {
+            enabled: boolean;
+            state: (components["schemas"]["StateEnum"] | components["schemas"]["NullEnum"]) | null;
+        };
         Login: {
             phone: string;
             password: string;
         };
+        /** @enum {unknown} */
+        NullEnum: null;
         PaginatedBookingList: {
             /** @example 123 */
             count: number;
@@ -659,6 +895,36 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["Booking"][];
+        };
+        PaginatedCustomerBookingList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CustomerBooking"][];
+        };
+        PaginatedThreadList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Thread"][];
         };
         /** @description Uma janela da semana padrão (hora local da barbearia). */
         PatchedAvailability: {
@@ -730,6 +996,10 @@ export interface components {
             /** @description Há restrição de profissionais. Na leitura pública `professional_ids` traz só os ativos: restrito com a lista vazia significa que ninguém atende no momento. */
             readonly is_restricted?: boolean;
         };
+        Preferences: {
+            enabled: boolean;
+            available: boolean;
+        };
         /** @description Quem atende na barbearia do host. */
         Professional: {
             readonly id: number;
@@ -740,6 +1010,43 @@ export interface components {
             /** Ativo */
             is_active?: boolean;
         };
+        /** @description Dados da reserva, sem perfil do titular do telefone. */
+        PublicBooking: {
+            id: number;
+            /** Format: date-time */
+            readonly start: string;
+            /** Format: date-time */
+            readonly end: string;
+            timezone: string;
+            professional: number;
+            service: number;
+            status: components["schemas"]["BookingStatusEnum"];
+            source: components["schemas"]["BookingSourceEnum"];
+            /** @description Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada. */
+            rescheduled_to: number | null;
+        };
+        /** @description Resposta da criação pública e da remarcação pelo link. */
+        PublicBookingWithToken: {
+            id: number;
+            /** Format: date-time */
+            readonly start: string;
+            /** Format: date-time */
+            readonly end: string;
+            timezone: string;
+            professional: number;
+            service: number;
+            status: components["schemas"]["BookingStatusEnum"];
+            source: components["schemas"]["BookingSourceEnum"];
+            /** @description Id da reserva que substituiu esta ao remarcar; nulo se não foi remarcada. */
+            rescheduled_to: number | null;
+            readonly token: string;
+        };
+        /**
+         * @description * `customer_login` - customer_login
+         *     * `first_booking` - first_booking
+         * @enum {string}
+         */
+        PurposeEnum: "customer_login" | "first_booking";
         /**
          * @description Corpo das recusas da agenda (409) e do token (404): `detail` e um `code` estável
          *     (`horario_indisponivel`, `prazo_vencido`, `token_invalido`...), para a SPA decidir sem
@@ -793,6 +1100,7 @@ export interface components {
         /** @description Resposta de `GET /slots/days` (#40): só leitura, montada pela view. */
         SlotDays: {
             timezone: string;
+            /** @description Dias à frente, incluindo o último dia e hoje. */
             horizon_days: number;
             days: string[];
         };
@@ -805,6 +1113,19 @@ export interface components {
             slots: components["schemas"]["Slot"][];
         };
         /**
+         * @description * `pending` - pending
+         *     * `queued` - queued
+         *     * `sending` - sending
+         *     * `unknown` - unknown
+         *     * `accepted` - accepted
+         *     * `delivered` - delivered
+         *     * `expired` - expired
+         *     * `failed` - failed
+         *     * `revoked` - revoked
+         * @enum {string}
+         */
+        StateEnum: "pending" | "queued" | "sending" | "unknown" | "accepted" | "delivered" | "expired" | "failed" | "revoked";
+        /**
          * @description O que a SPA precisa no boot: quem é a barbearia do host, os tokens do tema e até
          *     quantos dias à frente o cliente marca (`booking_horizon_days`, o seletor de dias).
          */
@@ -815,6 +1136,15 @@ export interface components {
             readonly theme: unknown;
             /** Horizonte (dias) */
             readonly booking_horizon_days: number;
+            readonly customer_verification: boolean;
+        };
+        Thread: {
+            id: number;
+            sender: string;
+            paused: string;
+            assigned_to: number | null;
+            revision: number;
+            recent: components["schemas"]["Entry"][];
         };
         User: {
             readonly id: number;
@@ -845,6 +1175,56 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    auth_code_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CodeRequest"];
+                "multipart/form-data": components["schemas"]["CodeRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeReceipt"];
+                };
+            };
+        };
+    };
+    auth_code_verify_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeVerification"];
+                "application/x-www-form-urlencoded": components["schemas"]["CodeVerification"];
+                "multipart/form-data": components["schemas"]["CodeVerification"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+        };
+    };
     auth_csrf_retrieve: {
         parameters: {
             query?: never;
@@ -1020,7 +1400,10 @@ export interface operations {
     bookings_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID da intenção. Reenvie a mesma chave ao repetir o mesmo pedido. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1045,7 +1428,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookingWithToken"];
+                    "application/json": components["schemas"]["PublicBookingWithToken"];
                 };
             };
             /** @description Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`). */
@@ -1240,6 +1623,148 @@ export interface operations {
             };
         };
     };
+    booking_link_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkDelivery"];
+                };
+            };
+        };
+    };
+    booking_link_send: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkDelivery"];
+                };
+            };
+        };
+    };
+    bookings_me_list: {
+        parameters: {
+            query?: {
+                group?: "history" | "upcoming";
+                /** @description Um número de página dentro do conjunto de resultados paginado. */
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCustomerBookingList"];
+                };
+            };
+        };
+    };
+    bookings_me_cancel_create: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicBooking"];
+                };
+            };
+        };
+    };
+    bookings_me_reschedule_create: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookingReschedule"];
+                "application/x-www-form-urlencoded": components["schemas"]["BookingReschedule"];
+                "multipart/form-data": components["schemas"]["BookingReschedule"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicBooking"];
+                };
+            };
+        };
+    };
+    bookings_me_send_link_create: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkDelivery"];
+                };
+            };
+        };
+    };
     bookings_r_retrieve: {
         parameters: {
             query?: never;
@@ -1257,7 +1782,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Booking"];
+                    "application/json": components["schemas"]["PublicBooking"];
                 };
             };
             404: {
@@ -1273,7 +1798,12 @@ export interface operations {
     bookings_r_cancel_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description ID confirmado. Recusa a mudança se o link já aponta para outra reserva. */
+                "Booking-Id"?: number;
+                /** @description UUID da intenção. Reenvie a mesma chave ao repetir o mesmo pedido. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 /** @description Token do link "meu horário" da reserva. */
                 token: string;
@@ -1287,7 +1817,18 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Booking"];
+                    "application/json": components["schemas"]["PublicBooking"];
+                };
+            };
+            /** @description Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             404: {
@@ -1311,7 +1852,12 @@ export interface operations {
     bookings_r_reschedule_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description ID confirmado. Recusa a mudança se o link já aponta para outra reserva. */
+                "Booking-Id"?: number;
+                /** @description UUID da intenção. Reenvie a mesma chave ao repetir o mesmo pedido. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 /** @description Token do link "meu horário" da reserva. */
                 token: string;
@@ -1331,7 +1877,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookingWithToken"];
+                    "application/json": components["schemas"]["PublicBookingWithToken"];
                 };
             };
             /** @description Pedido mal formado: um objeto com as mensagens por campo (`{campo: [...]}`). */
@@ -1601,6 +2147,54 @@ export interface operations {
             };
         };
     };
+    conversations_list: {
+        parameters: {
+            query?: {
+                /** @description Um número de página dentro do conjunto de resultados paginado. */
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedThreadList"];
+                };
+            };
+        };
+    };
+    conversations_control_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Control"];
+                "application/x-www-form-urlencoded": components["schemas"]["Control"];
+                "multipart/form-data": components["schemas"]["Control"];
+            };
+        };
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     health_retrieve: {
         parameters: {
             query?: never;
@@ -1624,6 +2218,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    me_reminders_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+        };
+    };
+    me_reminders_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Choice"];
+                "application/x-www-form-urlencoded": components["schemas"]["Choice"];
+                "multipart/form-data": components["schemas"]["Choice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
                 };
             };
         };

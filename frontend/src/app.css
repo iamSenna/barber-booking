@@ -566,6 +566,18 @@
   cursor: pointer;
 }
 
+@media (max-width: 32rem) {
+  .tabs:has(> button:nth-child(3)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tabs button {
+    padding-inline: 4px;
+    overflow-wrap: anywhere;
+  }
+}
+
 .tabs .tabs__on {
   border-bottom-color: var(--color-primary);
   font-weight: 600;
@@ -575,4 +587,52 @@
 .field input[type="date"],
 .field input[type="number"] {
   min-width: 0;
+}
+
+.shell__header {
+  flex-wrap: wrap;
+}
+
+.shell__nav,
+.reminder-choice {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space) * 0.75);
+}
+
+.customer-area {
+  display: grid;
+  gap: var(--space);
+}
+
+.customer-area > * {
+  min-width: 0;
+}
+
+.reservation h2 {
+  margin: 0.45em 0;
+  font-size: 1.18rem;
+}
+
+.reminder-choice input {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--color-primary);
+}
+
+.conversas .card {
+  margin-bottom: var(--space);
+  overflow-wrap: anywhere;
+}
+
+.conversas__turno {
+  border-top: 1px solid var(--color-border);
+  padding-top: 10px;
+  white-space: pre-line;
+}
+
+.conversas__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

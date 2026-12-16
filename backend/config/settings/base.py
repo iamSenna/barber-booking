@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "accounts",
     "catalog",
     "scheduling",
+    "messaging",
 ]
 
 MIDDLEWARE = [
@@ -278,3 +279,32 @@ CELERY_TASK_ROUTES = {
     "messaging.*": {"queue": "messaging"},
     "agent.*": {"queue": "agent"},
 }
+
+# Configuração externa. Sem vínculos, o painel continua no fluxo manual.
+MESSAGING_URL = os.environ.get("MESSAGING_URL", "")
+MESSAGING_CHANNELS_SECRET = os.environ.get("MESSAGING_CHANNELS_SECRET", "[]")
+CELERY_BEAT_SCHEDULE = {
+    "messaging-recovery": {"task": "messaging.sweep", "schedule": 15.0},
+}
+CUSTOMER_CODE_KEY = os.environ.get("CUSTOMER_CODE_KEY", "")
+CUSTOMER_VERIFICATION_REQUIRED = True
+REMINDER_HOURS = 2 if env_bool("REMINDERS_ENABLED", False) else 0
+CELERY_BEAT_SCHEDULE["messaging-maintenance"] = {"task": "messaging.maintenance", "schedule": 60.0}
+
+# Lista explícita de barbearias habilitadas. Custos em milionésimos da moeda do contrato.
+AGENT_TENANTS = env_list("AGENT_TENANTS", "")
+AGENT_MODEL = os.environ.get("AGENT_MODEL", "local-pt")
+AGENT_ENDPOINT = os.environ.get("AGENT_ENDPOINT", "")
+AGENT_API_KEY = os.environ.get("AGENT_API_KEY", "")
+AGENT_INPUT_RATE = env_int("AGENT_INPUT_RATE", 0)
+AGENT_OUTPUT_RATE = env_int("AGENT_OUTPUT_RATE", 0)
+AGENT_CHAT_BUDGET = env_int("AGENT_CHAT_BUDGET", 0)
+AGENT_SHOP_BUDGET = env_int("AGENT_SHOP_BUDGET", 0)
+AGENT_CHAT_TURNS = env_int("AGENT_CHAT_TURNS", 30)
+AGENT_SHOP_TURNS = env_int("AGENT_SHOP_TURNS", 1000)
+CELERY_BEAT_SCHEDULE["agent-recovery"] = {"task": "agent.sweep", "schedule": 10.0}
+
+# As três variáveis devem estar vazias ou definir uma janela completa.
+PILOT_PHONE = os.environ.get("PILOT_PHONE", "")
+PILOT_START = os.environ.get("PILOT_START", "")
+PILOT_END = os.environ.get("PILOT_END", "")

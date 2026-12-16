@@ -18,6 +18,7 @@ interface Props {
   horizonDays: number;
   value: Slot | null;
   onChange: (slot: Slot) => void;
+  onDayChange?: () => void;
 }
 
 /** Dia e horário (passo "Horário" do fluxo e o "Remarcar" de Meu horário): tira de até 14
@@ -31,8 +32,9 @@ export function SlotPicker({
   horizonDays,
   value,
   onChange,
+  onDayChange,
 }: Props) {
-  const maxDays = Math.max(1, Math.floor(horizonDays));
+  const maxDays = Math.max(1, Math.floor(horizonDays) + 1);
   const [count, setCount] = useState(Math.min(FIRST_DAYS, maxDays));
   const [picked, setPicked] = useState<string | null>(null);
   const loadOpen = useCallback(() => loadDays(service, professional), [service, professional]);
@@ -63,7 +65,10 @@ export function SlotPicker({
               aria-disabled={closed}
               disabled={closed}
               className={`day${d.key === day ? " day--selected" : ""}${closed ? " day--closed" : ""}`}
-              onClick={() => setPicked(d.key)}
+              onClick={() => {
+                if (d.key !== day) onDayChange?.();
+                setPicked(d.key);
+              }}
             >
               <small>{d.weekday}</small>
               <strong>{d.dayOfMonth}</strong>

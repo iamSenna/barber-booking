@@ -1,13 +1,14 @@
 """Agenda pela API: disponibilidade (#13), horários livres (#15) e reserva (#16).
 
 Disponibilidade: o dono mexe na agenda de todos, o profissional só na própria. Reserva:
-criar é público (o fluxo do cliente), cancelar e remarcar são do dono e do profissional pela
+criar exige o telefone verificado no piloto, cancelar e remarcar são do dono e do profissional pela
 sessão, e do cliente pelo token assinado da própria reserva (ADR 0005). Nenhuma view grava
 `Booking`: tudo passa por `scheduling.services`.
 """
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, NoReturn
+from uuid import UUID
 
 from django.db.models import QuerySet
 from django.utils.decorators import method_decorator
@@ -29,14 +30,17 @@ from rest_framework.response import Response
 from rest_framework.throttling import BaseThrottle
 from rest_framework.views import APIView
 
-from accounts.models import Role
+from accounts.models import Role, User
 from accounts.permissions import has_role, is_owner
 from catalog.models import Professional, Service
 from core.serializers import DetailSerializer
 from core.throttling import ThrottlePorJanela
+from messaging.access import required as verification_required
+from messaging.pilot import permits
+from messaging.service import LinkDeliverySerializer, enqueue_link, link_status
 from tenants.views import tenant_or_404
 
-from .exceptions import ReservaRecusada
+from .exceptions import ReservaAlterada, ReservaRecusada
 from .models import (
     Availability,
     AvailabilityException,
@@ -54,11 +58,19 @@ from .serializers import (
     BookingSerializer,
     BookingWithTokenSerializer,
     InicioComFusoField,
+    PublicBookingSerializer,
+    PublicBookingWithTokenSerializer,
     RecusaSerializer,
     SlotDaysSerializer,
     SlotsSerializer,
 )
-from .services import cancelar_reserva, criar_reserva, remarcar_reserva
+from .services import (
+    ReservaFeita,
+    cancelar_reserva,
+    criar_reserva,
+    executar_uma_vez,
+    remarcar_reserva,
+)
 from .tokens import TokenInvalido, reserva_do_token, token_da_reserva
 
 PROFESSIONAL_PARAM = OpenApiParameter(
@@ -278,7 +290,7 @@ class SlotDaysView(APIView):
         service = _service(request)
         profissionais = _profissionais(request, service)
         hoje = datetime.now(tenant.tzinfo).date()
-        dias = dias_com_atendimento(profissionais, hoje, tenant.booking_horizon_days)
+        dias = dias_com_atendimento(profissionais, hoje, tenant.booking_horizon_days + 1)
         return Response(
             {
                 "timezone": tenant.timezone,
@@ -360,6 +372,39 @@ TOKEN_PARAM = OpenApiParameter(
 )
 
 
+KEY_PARAM = OpenApiParameter(
+    "Idempotency-Key",
+    OpenApiTypes.UUID,
+    OpenApiParameter.HEADER,
+    description="UUID da intenção. Reenvie a mesma chave ao repetir o mesmo pedido.",
+)
+EXPECTED_PARAM = OpenApiParameter(
+    "Booking-Id",
+    int,
+    OpenApiParameter.HEADER,
+    description="ID confirmado. Recusa a mudança se o link já aponta para outra reserva.",
+)
+
+
+def _chave(request: Request) -> UUID | None:
+    valor = request.headers.get("Idempotency-Key")
+    if valor is None:
+        return None
+    try:
+        return UUID(valor)
+    except ValueError as erro:
+        raise serializers.ValidationError({"Idempotency-Key": "Informe um UUID."}) from erro
+
+
+def _esperada(request: Request) -> int | None:
+    valor = request.headers.get("Booking-Id")
+    if valor is None:
+        return None
+    if not (valor.isascii() and valor.isdigit() and len(valor) <= 19 and int(valor) > 0):
+        raise serializers.ValidationError({"Booking-Id": "Informe o id da reserva."})
+    return int(valor)
+
+
 class BookingPagination(PageNumberPagination):
     """Só a lista de reservas pagina (o projeto não tem paginação global): 50 por página."""
 
@@ -417,18 +462,22 @@ TO_INSTANT_PARAM = OpenApiParameter(
         responses={200: BookingWithTokenSerializer, 403: DetailSerializer, 404: DetailSerializer},
     ),
     create=extend_schema(
-        summary="Reservar (público)",
+        summary="Reservar pelo site ou pelo painel",
         description=(
-            "Cria a reserva e, se preciso, a conta do cliente pelo telefone (sem senha, "
-            'ADR 0005). 201 com o `token` do link "meu horário". O mesmo pedido repetido '
+            "Com `customer_verification`, o site exige sessão verificada do telefone da reserva. "
+            "O dono reserva em qualquer agenda da barbearia. Profissionais só podem reservar "
+            "na própria agenda ativa (403 sem vínculo ou em outra agenda). "
+            "201 com o `token` do link, sem perfil. "
+            "O mesmo pedido repetido "
             "(telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde "
             "200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP "
             "e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo "
             "sem sessão (403 sem eles)."
         ),
+        parameters=[KEY_PARAM],
         request=BookingCreateSerializer,
         responses={
-            201: BookingWithTokenSerializer,
+            201: PublicBookingWithTokenSerializer,
             200: BookingRepetidaSerializer,
             400: MAL_FORMADO,
             403: DetailSerializer,
@@ -445,7 +494,7 @@ TO_INSTANT_PARAM = OpenApiParameter(
     ),
     reschedule=extend_schema(
         summary="Remarcar (dono: qualquer; profissional: da própria agenda)",
-        description="Cancela esta reserva e cria outra no novo horário; devolve a nova.",
+        description="Cria uma sucessora se o horário mudar. Para o mesmo início, mantém a atual.",
         request=BookingRescheduleSerializer,
         responses={201: BookingWithTokenSerializer, 400: MAL_FORMADO, **RESPOSTAS_DE_RECUSA},
     ),
@@ -457,34 +506,33 @@ TO_INSTANT_PARAM = OpenApiParameter(
             "até o fim desse horário; depois, 404 `token_invalido`."
         ),
         parameters=[TOKEN_PARAM],
-        responses={200: BookingSerializer, 404: RecusaSerializer},
+        responses={200: PublicBookingSerializer, 404: RecusaSerializer},
         auth=[],
     ),
     cancel_by_token=extend_schema(
         summary="Cancelar minha reserva (pelo token)",
         description="Até `booking_cancel_min_hours` antes do início; depois, 409 `prazo_vencido`.",
-        parameters=[TOKEN_PARAM],
+        parameters=[TOKEN_PARAM, KEY_PARAM, EXPECTED_PARAM],
         request=None,
-        responses={200: BookingSerializer, **RESPOSTAS_PELO_TOKEN},
+        responses={200: PublicBookingSerializer, 400: MAL_FORMADO, **RESPOSTAS_PELO_TOKEN},
         auth=[],
     ),
     reschedule_by_token=extend_schema(
         summary="Remarcar minha reserva (pelo token)",
         description=(
-            "Mesmo prazo do cancelamento. Devolve a reserva nova com um `token` novo; o link "
-            "antigo continua valendo e passa a abrir, cancelar e remarcar a reserva nova "
-            "(decisão de 07/12)."
+            "Mesmo prazo do cancelamento. Se o início mudar, devolve nova reserva e token. "
+            "O link antigo segue a remarcação. Para o mesmo início, mantém a reserva atual."
         ),
-        parameters=[TOKEN_PARAM],
+        parameters=[TOKEN_PARAM, KEY_PARAM, EXPECTED_PARAM],
         request=BookingRescheduleSerializer,
-        responses={201: BookingWithTokenSerializer, 400: MAL_FORMADO, **RESPOSTAS_PELO_TOKEN},
+        responses={201: PublicBookingWithTokenSerializer, 400: MAL_FORMADO, **RESPOSTAS_PELO_TOKEN},
         auth=[],
     ),
 )
 class BookingViewSet(viewsets.GenericViewSet[Booking]):
     """`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
 
-    - `POST /bookings`: público, cria (cliente pelo link; dono e profissional pelo painel).
+    - `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.
     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
@@ -503,7 +551,7 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         super().initial(request, *args, **kwargs)
 
     def get_permissions(self) -> list[Any]:
-        if self.action in ("list", "retrieve", "cancel", "reschedule"):
+        if self.action in ("list", "retrieve", "cancel", "reschedule", "send_link"):
             return [OwnerOrProfessional()]
         return [AllowAny()]
 
@@ -524,6 +572,29 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
             queryset = queryset.filter(professional__user_id=self.request.user.pk or 0)
         return queryset
 
+    @extend_schema(
+        methods=["GET"], responses=LinkDeliverySerializer, operation_id="booking_link_status"
+    )
+    @extend_schema(
+        methods=["POST"],
+        request=None,
+        responses={202: LinkDeliverySerializer},
+        operation_id="booking_link_send",
+        parameters=[
+            OpenApiParameter(
+                "Idempotency-Key", OpenApiTypes.UUID, OpenApiParameter.HEADER, required=True
+            )
+        ],
+    )
+    @action(detail=True, methods=["get", "post"], url_path="send-link")
+    def send_link(self, request: Request, pk: str | None = None) -> Response:
+        booking = self.get_object()
+        if request.method == "GET":
+            return link_status(booking)
+        if request.data:
+            raise serializers.ValidationError("Envie o pedido sem corpo.")
+        return enqueue_link(booking, request.user.pk or 0, _chave(request))
+
     # O DRF só exige CSRF quando há sessão; a criação é anônima, então sem isto um formulário
     # em outro site faria o navegador de qualquer visitante reservar aqui (e com o IP dele).
     # Mesma régua do login (`accounts.views.LoginView`); a SPA já manda o header.
@@ -532,14 +603,75 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         dados = BookingCreateSerializer(data=request.data)
         dados.is_valid(raise_exception=True)
         pedido = dados.validated_data
-        try:
-            feita = criar_reserva(
+        equipe = _equipe(request)
+        verified = False
+        if not equipe:
+            verified = (
+                isinstance(request.user, User)
+                and has_role(request.user, Role.CLIENT)
+                and request.session.get("verified_customer") == request.user.customer_session_id
+                and request.user.phone == pedido["phone"]
+            )
+            if not permits(pedido["phone"]) or (verification_required() and not verified):
+                raise PermissionDenied("Verifique o WhatsApp deste agendamento.")
+        inicio = pedido["start"]
+        dados_chave = (
+            "criar",
+            request.user.pk,
+            pedido["professional"].pk,
+            pedido["service"].pk,
+            inicio.astimezone(UTC).isoformat(),
+            pedido["phone"],
+            pedido["name"],
+        )
+
+        def autorizar_agenda() -> None:
+            # Identidade antes da agenda, na mesma ordem do agente. Revalidar também
+            # no replay, pois telefone, papel ou vínculo podem mudar após a autenticação.
+            user = request.user
+            if (
+                not isinstance(user, User)
+                or not User.objects.select_for_update(no_key=True)
+                .filter(
+                    pk=user.pk,
+                    tenant=tenant_or_404(),
+                    phone=user.phone,
+                    auth_revision=user.auth_revision,
+                    role=user.role,
+                    is_active=True,
+                )
+                .exists()
+            ):
+                raise PermissionDenied("Sua conta mudou. Entre novamente.")
+            if not equipe:
+                if not permits(pedido["phone"]):
+                    raise PermissionDenied("Verifique o WhatsApp deste agendamento.")
+                return
+            if is_owner(user):
+                return
+            if (
+                not Professional.objects.select_for_update()
+                .filter(pk=pedido["professional"].pk, user_id=request.user.pk, is_active=True)
+                .exists()
+            ):
+                raise PermissionDenied("Você só pode reservar na sua própria agenda ativa.")
+
+        def criar() -> ReservaFeita:
+            return criar_reserva(
                 professional=pedido["professional"],
                 service=pedido["service"],
                 inicio=pedido["start"],
                 phone=pedido["phone"],
                 name=pedido["name"],
-                source=BookingSource.PANEL if _equipe(request) else BookingSource.LINK,
+                source=BookingSource.PANEL if equipe else BookingSource.LINK,
+            )
+
+        try:
+            feita = executar_uma_vez(
+                _chave(request),
+                dados_chave,
+                criar,
+                autorizar=autorizar_agenda if equipe or verified else None,
             )
         except ReservaRecusada as erro:
             _recusar(erro)
@@ -572,12 +704,13 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
 
     @action(detail=True, methods=["post"])
     def cancel(self, request: Request, pk: str) -> Response:
-        return self._reserva(self._cancelar(self.get_object(), forcar=True))
+        cancelada = self._cancelar(self.get_object(), forcar=True)
+        return Response(BookingSerializer(self._reler(cancelada)).data)
 
     @action(detail=True, methods=["post"])
     def reschedule(self, request: Request, pk: str) -> Response:
         nova = self._remarcar(request, self.get_object(), forcar=True)
-        return self._com_token(nova, token_da_reserva(nova))
+        return self._com_token(nova, token_da_reserva(nova), equipe=True)
 
     @action(detail=False, methods=["get"], url_path=TOKEN, url_name="by-token")
     def by_token(self, request: Request, token: str) -> Response:
@@ -585,7 +718,7 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
 
     @action(detail=False, methods=["post"], url_path=TOKEN + "/cancel", url_name="cancel-by-token")
     def cancel_by_token(self, request: Request, token: str) -> Response:
-        return self._reserva(self._cancelar(self._pelo_token(token), forcar=False))
+        return self._reserva(self._alterar_por_token(request, token, cancelar=True))
 
     @action(
         detail=False,
@@ -594,10 +727,39 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         url_name="reschedule-by-token",
     )
     def reschedule_by_token(self, request: Request, token: str) -> Response:
-        nova = self._remarcar(request, self._pelo_token(token), forcar=False)
+        nova = self._alterar_por_token(request, token, cancelar=False)
         return self._com_token(nova, token_da_reserva(nova))
 
     # --- apoio -------------------------------------------------------------------------------
+
+    def _alterar_por_token(self, request: Request, token: str, *, cancelar: bool) -> Booking:
+        # A assinatura e a validade são exigidas inclusive no replay de uma operação.
+        reserva = self._pelo_token(token)
+        esperada = _esperada(request)
+        inicio: datetime | None = None
+        if not cancelar:
+            dados = BookingRescheduleSerializer(data=request.data)
+            dados.is_valid(raise_exception=True)
+            inicio = dados.validated_data["start"].astimezone(UTC)
+        pedido = (
+            "cancelar" if cancelar else "remarcar",
+            token,
+            esperada,
+            inicio.isoformat() if inicio else None,
+        )
+
+        def alterar() -> ReservaFeita:
+            if esperada is not None and esperada != reserva.pk:
+                raise ReservaAlterada()
+            resultado = (
+                cancelar_reserva(reserva) if inicio is None else remarcar_reserva(reserva, inicio)
+            )
+            return ReservaFeita(resultado, repetida=False)
+
+        try:
+            return executar_uma_vez(_chave(request), pedido, alterar, cancelamento=cancelar).reserva
+        except ReservaRecusada as erro:
+            _recusar(erro)
 
     def _pelo_token(self, token: str) -> Booking:
         try:
@@ -627,9 +789,10 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         return relida
 
     def _reserva(self, reserva: Booking) -> Response:
-        return Response(BookingSerializer(self._reler(reserva)).data)
+        return Response(PublicBookingSerializer(self._reler(reserva)).data)
 
-    def _com_token(self, reserva: Booking, token: str) -> Response:
+    def _com_token(self, reserva: Booking, token: str, *, equipe: bool = False) -> Response:
         """Formato de criar e remarcar: a reserva mais o `token`."""
-        corpo = BookingWithTokenSerializer(self._reler(reserva), context={"token": token}).data
+        serializer = BookingWithTokenSerializer if equipe else PublicBookingWithTokenSerializer
+        corpo = serializer(self._reler(reserva), context={"token": token}).data
         return Response(corpo, status=status.HTTP_201_CREATED)

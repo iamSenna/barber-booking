@@ -19,3 +19,7 @@ dist/
 .idea/
 .vscode/
 .DS_Store
+
+# Operação local
+infra/.deploy-*.lock
+*.dump.age

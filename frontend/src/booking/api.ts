@@ -6,6 +6,8 @@ import type { components } from "../api/schema";
 export type Service = components["schemas"]["Service"];
 export type Professional = components["schemas"]["Professional"];
 export type Slot = components["schemas"]["Slot"];
+export type PublicBooking = components["schemas"]["PublicBooking"];
+type PublicBookingWithToken = components["schemas"]["PublicBookingWithToken"];
 export type Booking = components["schemas"]["Booking"];
 export type BookingWithToken = components["schemas"]["BookingWithToken"];
 export type BookingRepetida = components["schemas"]["BookingRepetida"];
@@ -72,7 +74,12 @@ const MESSAGES: Record<string, string> = {
 function failure(response: Response, error: unknown): ApiFailure {
   const code = errorCode(error);
   if (response.status === 429) {
-    return new ApiFailure("Muitos pedidos em pouco tempo. Espere um minuto.", "rate_limit", 429);
+    const seconds = Number(response.headers?.get("Retry-After"));
+    const wait = Number.isSafeInteger(seconds) && seconds > 0
+      ? seconds % 60 === 0 ? (seconds === 60 ? "1 minuto" : (seconds / 60) + " minutos") : seconds + " s"
+      : null;
+    const advice = wait ? "Tente novamente em " + wait + "." : "Tente novamente mais tarde.";
+    return new ApiFailure("Muitos pedidos em pouco tempo. " + advice, "rate_limit", 429);
   }
   if (code && MESSAGES[code]) return new ApiFailure(MESSAGES[code], code, response.status);
   const detail =
@@ -158,40 +165,46 @@ export interface BookingRequest {
 }
 
 export type BookingResult =
-  | { kind: "created"; booking: BookingWithToken }
+  | { kind: "created"; booking: PublicBookingWithToken }
   // 200: o mesmo pedido já estava feito; a API não devolve outro link (ADR 0005, item 3).
   | { kind: "repeated"; booking: BookingRepetida };
 
-export async function createBooking(body: BookingRequest): Promise<BookingResult> {
+export async function createBooking(body: BookingRequest, key: string): Promise<BookingResult> {
   await ensureCsrfCookie();
   let result;
   try {
-    result = await api.POST("/api/v1/bookings", { body });
+    result = await api.POST("/api/v1/bookings", { body, headers: { "Idempotency-Key": key } });
   } catch {
     throw new ApiFailure(NETWORK_ERROR, "network", 0);
   }
   const { data, error, response } = result;
-  if (data && response.status === 201) return { kind: "created", booking: data as BookingWithToken };
+  if (data && response.status === 201) return { kind: "created", booking: data as PublicBookingWithToken };
   if (data && response.status === 200) return { kind: "repeated", booking: data as BookingRepetida };
   throw failure(response, error);
 }
 
-export function getBooking(token: string): Promise<Booking> {
+export function getBooking(token: string): Promise<PublicBooking> {
   return call(() => api.GET("/api/v1/bookings/r/{token}", { params: { path: { token } } }));
 }
 
-export async function cancelBooking(token: string): Promise<Booking> {
+export async function cancelBooking(token: string, bookingId: number, key: string): Promise<PublicBooking> {
   await ensureCsrfCookie();
   return call(() =>
-    api.POST("/api/v1/bookings/r/{token}/cancel", { params: { path: { token } } }),
+    api.POST("/api/v1/bookings/r/{token}/cancel", {
+      params: { path: { token } },
+      headers: { "Idempotency-Key": key, "Booking-Id": String(bookingId) },
+    }),
   );
 }
 
-export async function rescheduleBooking(token: string, start: string): Promise<BookingWithToken> {
+export async function rescheduleBooking(
+  token: string, start: string, bookingId: number, key: string,
+): Promise<PublicBookingWithToken> {
   await ensureCsrfCookie();
   return call(() =>
     api.POST("/api/v1/bookings/r/{token}/reschedule", {
       params: { path: { token } },
+      headers: { "Idempotency-Key": key, "Booking-Id": String(bookingId) },
       body: { start },
     }),
   );

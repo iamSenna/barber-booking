@@ -36,7 +36,12 @@ from django.utils import timezone
 
 from catalog.models import Professional, Service
 from tenants.context import require_tenant
-from tenants.models import ValidatedTenantModel, ValidatingTenantManager, ValidatingTenantQuerySet
+from tenants.models import (
+    TenantModel,
+    ValidatedTenantModel,
+    ValidatingTenantManager,
+    ValidatingTenantQuerySet,
+)
 
 from .exceptions import NO_OVERLAP_CONSTRAINT, traduzindo_conflito
 
@@ -321,6 +326,8 @@ class Booking(ValidatedTenantModel):
     service = models.ForeignKey(
         Service, on_delete=models.PROTECT, related_name="bookings", verbose_name="serviço"
     )
+    service_label = models.CharField(max_length=200, blank=True)
+    professional_label = models.CharField(max_length=200, blank=True)
     slot = DateTimeRangeField("horário")  # tstzrange; `[)` é o padrão do campo
     status = models.CharField(
         "situação", max_length=16, choices=BookingStatus.choices, default=BookingStatus.CONFIRMED
@@ -437,3 +444,20 @@ class Booking(ValidatedTenantModel):
     def save(self, *args: Any, **kwargs: Any) -> None:
         with traduzindo_conflito():
             super().save(*args, **kwargs)
+
+
+class BookingOperation(TenantModel):
+    """Uma intenção concluída. Só guarda a assinatura do pedido e a reserva resultante."""
+
+    key = models.UUIDField()
+    fingerprint = models.CharField(max_length=64)
+    booking = models.ForeignKey(Booking, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["tenant", "key"], name="booking_operation_tenant_key")
+        ]
+
+    def __str__(self) -> str:
+        return f"Operação {self.pk} da reserva {self.booking_id}"

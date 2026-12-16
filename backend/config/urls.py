@@ -3,7 +3,11 @@ from django.contrib import admin
 from django.urls import URLPattern, URLResolver, include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from messaging.webhook import webhook
+
 api_v1: list[URLPattern | URLResolver] = [
+    path("messaging/events", webhook),
+    path("", include("messaging.urls")),
     path("", include("core.urls")),
     path("", include("tenants.urls")),
     path("", include("accounts.urls")),

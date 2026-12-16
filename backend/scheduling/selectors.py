@@ -125,6 +125,8 @@ def horarios_livres(
     data: date,
     agora: datetime | None = None,
     passo: timedelta = PASSO_PADRAO,
+    *,
+    substituir: Booking | None = None,
 ) -> list[Slot]:
     """Horários em que o serviço cabe na agenda do profissional nessa data, em UTC.
 
@@ -145,6 +147,14 @@ def horarios_livres(
     duracao = timedelta(minutes=service.duration_minutes)
     minimo = agora + timedelta(minutes=tenant.booking_min_notice_minutes)
     ocupados = reservas_ativas(professional, janelas[0].inicio, janelas[-1].fim)
+    # Na remarcação o serviço libera a reserva original na mesma transação.
+    if (
+        substituir
+        and substituir.professional_id == professional.pk
+        and substituir.tenant_id == professional.tenant_id
+        and substituir.service_id == service.pk
+    ):
+        ocupados = [slot for slot in ocupados if slot != substituir.slot]
     livres: list[Slot] = []
     for janela in janelas:
         inicio = janela.inicio

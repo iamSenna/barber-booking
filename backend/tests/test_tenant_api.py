@@ -24,6 +24,7 @@ def test_host_de_tenant_devolve_a_barbearia_sem_login(client: Client, ryu: Tenan
         "timezone": "America/Sao_Paulo",
         "theme": TEMA,
         "booking_horizon_days": 30,
+        "customer_verification": False,
     }
 
 

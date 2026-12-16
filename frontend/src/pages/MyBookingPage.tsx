@@ -7,7 +7,7 @@ import {
   getBooking,
   messageOf,
   rescheduleBooking,
-  type Booking,
+  type PublicBooking as Booking,
   type Slot,
 } from "../booking/api";
 import { formatLongDate, formatTime } from "../booking/format";
@@ -88,6 +88,7 @@ function Details({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [operationKey, setOperationKey] = useState("");
   const [slot, setSlot] = useState<Slot | null>(null);
 
   const active = booking.status === "confirmed" || booking.status === "pending_payment";
@@ -99,6 +100,7 @@ function Details({
     setNotice(null);
     setError(null);
     setSlot(null);
+    setOperationKey(crypto.randomUUID());
     setMode(next);
   }
 
@@ -106,12 +108,15 @@ function Details({
    *  pelo token (que segue a remarcação) para a tela mostrar o que vale no servidor, em vez
    *  de deixar o cliente cancelar ou remarcar de novo às cegas. */
   async function afterFailure(failure: unknown) {
-    if (failure instanceof ApiFailure && failure.code === "network") {
+    if (
+      failure instanceof ApiFailure &&
+      ["network", "reserva_alterada", "reserva_nao_ativa"].includes(failure.code ?? "")
+    ) {
       try {
         onChange(await getBooking(token));
         setMode("view");
         setSlot(null);
-        setError(UNSURE);
+        setError(failure.code === "network" ? UNSURE : messageOf(failure));
         return;
       } catch {
         // Continua sem rede: fica a mensagem da falha original.
@@ -124,7 +129,7 @@ function Details({
     setPending(true);
     setError(null);
     try {
-      onChange(await cancelBooking(token));
+      onChange(await cancelBooking(token, booking.id, operationKey));
       setMode("view");
       setNotice("Horário cancelado. Ele ficou livre para outra pessoa.");
     } catch (failure) {
@@ -139,7 +144,7 @@ function Details({
     setPending(true);
     setError(null);
     try {
-      const created = await rescheduleBooking(token, slot.start);
+      const created = await rescheduleBooking(token, slot.start, booking.id, operationKey);
       // A URL não muda: o link antigo já aponta para a reserva nova (decisão de 07/12).
       onChange(created);
       setMode("view");
@@ -173,10 +178,6 @@ function Details({
         <div>
           <dt>Com</dt>
           <dd>{professional?.display_name ?? "Profissional da barbearia"}</dd>
-        </div>
-        <div>
-          <dt>Cliente</dt>
-          <dd>{booking.customer.name || booking.customer.phone}</dd>
         </div>
       </dl>
 
@@ -231,7 +232,11 @@ function Details({
             timeZone={timeZone}
             horizonDays={horizonDays}
             value={slot}
-            onChange={setSlot}
+            onChange={(next) => {
+              if (slot?.start !== next.start) setOperationKey(crypto.randomUUID());
+              setSlot(next);
+            }}
+            onDayChange={() => setSlot(null)}
           />
           <div className="actions">
             <button
@@ -243,7 +248,7 @@ function Details({
               {pending
                 ? "Remarcando…"
                 : slot
-                  ? `Remarcar para ${formatTime(slot.start, timeZone)}`
+                  ? `Remarcar para ${formatLongDate(slot.start, timeZone)} às ${formatTime(slot.start, timeZone)}`
                   : "Escolha um horário"}
             </button>
             <button

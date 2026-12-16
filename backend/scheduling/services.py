@@ -10,11 +10,16 @@ Roda dentro do tenant (`require_tenant()`), como os selectors.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
+from uuid import UUID
 
-from django.db import IntegrityError, transaction
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from accounts.models import Role, User, validate_e164
 from catalog.models import Professional, Service
@@ -24,12 +29,14 @@ from tenants.models import Tenant
 from .exceptions import (
     HorarioForaDaAgenda,
     HorarioIndisponivel,
+    OperacaoDivergente,
     PrazoDeCancelamentoVencido,
+    ReservaAlterada,
     ReservaNaoAtiva,
     ServicoNaoAtendido,
     TelefoneDeEquipe,
 )
-from .models import ACTIVE_STATUSES, Booking, BookingSource, BookingStatus
+from .models import ACTIVE_STATUSES, Booking, BookingOperation, BookingSource, BookingStatus
 from .selectors import Slot, horarios_livres, reservas_ativas
 
 
@@ -40,6 +47,55 @@ class ReservaFeita(NamedTuple):
 
     reserva: Booking
     repetida: bool
+
+
+def assinatura_operacao(pedido: tuple[object, ...]) -> str:
+    return salted_hmac(
+        "scheduling.operation", json.dumps(pedido, separators=(",", ":")), algorithm="sha256"
+    ).hexdigest()
+
+
+def executar_uma_vez(
+    chave: UUID | None,
+    pedido: tuple[object, ...],
+    executar: Callable[[], ReservaFeita],
+    *,
+    cancelamento: bool = False,
+    autorizar: Callable[[], None] | None = None,
+) -> ReservaFeita:
+    """A chave não concede acesso à reserva. Se a autorização exige travar a agenda,
+    confira o vínculo depois da trava da chave e antes até de devolver um resultado anterior.
+
+    A trava transacional do Postgres cobre a ausência inicial do registro. O resultado e
+    a escrita da agenda confirmam juntos. Falha antes do commit libera a chave para retry.
+    """
+    if chave is None and autorizar is None:
+        return executar()
+    tenant = require_tenant()
+    with transaction.atomic():
+        if chave is not None:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    [f"booking-operation:{tenant.pk}:{chave}"],
+                )
+        if autorizar is not None:
+            autorizar()
+        if chave is None:
+            return executar()
+        assinatura = assinatura_operacao(pedido)
+        anterior = BookingOperation.objects.filter(key=chave).first()
+        if anterior is not None:
+            if assinatura != anterior.fingerprint:
+                raise OperacaoDivergente()
+            reserva = Booking.objects.get(pk=anterior.booking_id)
+            # Nunca anunciar como confirmado um resultado cancelado ou já substituído.
+            if not cancelamento and not reserva.is_active:
+                raise ReservaAlterada()
+            return ReservaFeita(reserva, repetida=True)
+        feita = executar()
+        BookingOperation.objects.create(key=chave, fingerprint=assinatura, booking=feita.reserva)
+        return feita
 
 
 def criar_reserva(
@@ -128,7 +184,8 @@ def remarcar_reserva(
     serviço, numa transação só: se o novo horário não serve, nada muda e a original continua
     ativa. Devolve a reserva nova; a original fica `cancelled` com `rescheduled_to` apontando
     para a nova, e é por essa ligação que o link antigo do cliente continua valendo
-    (`tokens.reserva_do_token`). Mesmo prazo do cancelamento.
+    (`tokens.reserva_do_token`). Mesmo prazo do cancelamento. Para o mesmo início,
+    mantém a reserva atual sem criar outra.
 
     Trava a agenda do profissional antes da reserva: duas remarcações cruzadas (cada uma para
     o horário da outra) entram em fila em vez de se bloquearem no banco, e a segunda recebe
@@ -139,11 +196,13 @@ def remarcar_reserva(
     with transaction.atomic():
         _travar_agenda(reserva.professional_id)
         atual = _travar_ativa(reserva, forcar=forcar, agora=agora)
+        # Um reenvio legado pelo link que já aponta para a nova reserva não cria outro elo.
+        if atual.slot.lower == novo_inicio.astimezone(UTC):
+            return atual
         status, origem = atual.status, source or atual.source
         atual.status = BookingStatus.CANCELLED
         atual.save(update_fields=["status", "updated_at"])
-        # O horário que acabou de vagar já conta como livre aqui (mesma transação), então
-        # remarcar para o mesmo horário também funciona.
+        # O horário liberado nesta transação pode se sobrepor ao novo.
         slot = _slot_valido(atual.professional, atual.service, novo_inicio, agora)
         nova = _gravar(atual.professional, atual.customer, atual.service, slot, status, origem)
         atual.rescheduled_to = nova
@@ -200,8 +259,27 @@ def _criar_cliente(tenant: Tenant, phone: str, name: str) -> User:
         with transaction.atomic():
             # Sem senha: o cliente entra pelo token da reserva (ADR 0005).
             return User.objects.create_user(phone, None, tenant=tenant, name=name, role=Role.CLIENT)
-    except IntegrityError:
-        # Outra requisição criou a conta deste telefone no meio do caminho.
+    except (IntegrityError, ValidationError) as erro:
+        # Em agendas diferentes a outra conta pode aparecer antes de full_clean()
+        # (ValidationError) ou entre a validação e o INSERT (IntegrityError).
+        if isinstance(erro, ValidationError):
+            if (
+                not hasattr(erro, "error_dict")
+                or not set(erro.error_dict) <= {"login_key", "__all__"}
+                or any(
+                    item.code not in ("unique", "unique_together")
+                    for erros in erro.error_dict.values()
+                    for item in erros
+                )
+            ):
+                raise
+        else:
+            causa = getattr(erro.__cause__, "diag", None)
+            if getattr(causa, "constraint_name", None) not in {
+                "accounts_user_login_key_key",
+                "accounts_user_tenant_phone_uniq",
+            }:
+                raise
         cliente = _cliente_por_telefone(tenant, phone)
         if cliente is None:
             raise
@@ -270,6 +348,8 @@ def _gravar(
         professional=professional,
         customer=cliente,
         service=service,
+        service_label=service.name,
+        professional_label=professional.display_name,
         slot=(slot.inicio, slot.fim),
         status=status,
         source=source,

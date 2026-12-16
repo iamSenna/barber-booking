@@ -17,7 +17,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Cada mudança de sessão (login, logout, releitura) avança a geração; uma resposta de
   // `GET /auth/me` disparada antes não sobrescreve o que veio depois.
   const generation = useRef(0);
-  // Só lê a sessão quando uma tela pede (o painel): `/` e `/r/:token` não chamam `/auth/me`.
+  // Só lê a sessão quando uma tela pede.
   const requested = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -40,11 +40,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     // Outra aba entrou ou saiu no mesmo host: ao voltar para esta, relê a sessão (só se
-    // ela já foi lida alguma vez e se a pessoa ainda está no painel: quem saiu para `/` ou
-    // `/r/:token` não gera `GET /auth/me` ao voltar para a aba).
+    // ela já foi lida e a pessoa está fora da tela de link individual).
     const onVisible = () => {
       if (document.visibilityState !== "visible" || !requested.current) return;
-      if (!window.location.pathname.startsWith("/painel")) return;
+      if (window.location.pathname.startsWith("/r/")) return;
       void refresh();
     };
     document.addEventListener("visibilitychange", onVisible);
@@ -80,9 +79,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      await ensureCsrfCookie();
       const { response } = await api.POST("/api/v1/auth/logout");
-      // 204: saiu. 403: já não havia sessão. Qualquer outra coisa: a sessão continua.
-      if (!response.ok && response.status !== 403) return LOGOUT_ERROR;
+      if (response.status === 403) {
+        // Uma falha de CSRF também responde 403 e mantém a sessão no servidor.
+        const check = await api.GET("/api/v1/auth/me", { cache: "no-store" });
+        if (![401, 403].includes(check.response.status)) return LOGOUT_ERROR;
+      } else if (response.status !== 204) return LOGOUT_ERROR;
     } catch {
       return LOGOUT_ERROR;
     }

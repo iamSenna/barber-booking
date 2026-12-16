@@ -152,3 +152,20 @@ export async function updateProfessional(id: number, body: ProfessionalPatch) {
     api.PATCH("/api/v1/catalog/professionals/{id}", { params: { path: { id: String(id) } }, body }),
   );
 }
+
+export type LinkDelivery = components["schemas"]["LinkDelivery"];
+
+export function getLinkStatus(id: number): Promise<LinkDelivery> {
+  return call(() =>
+    api.GET("/api/v1/bookings/{id}/send-link", { params: { path: { id: String(id) } } }),
+  );
+}
+
+export async function sendBookingLink(id: number, key: string): Promise<LinkDelivery> {
+  await ensureCsrfCookie();
+  return call(() =>
+    api.POST("/api/v1/bookings/{id}/send-link", {
+      params: { path: { id: String(id) }, header: { "Idempotency-Key": key } },
+    }),
+  );
+}

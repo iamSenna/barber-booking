@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from django.conf import settings
-from django.contrib.auth import logout
+from django.contrib.auth import SESSION_KEY, logout
 from django.http import HttpRequest, HttpResponse
 
 from tenants import current_tenant
@@ -29,6 +29,14 @@ class TenantSessionMiddleware:
         if user is not None and user.is_authenticated:
             tenant = current_tenant()
             expected = None if tenant is None else tenant.pk
-            if user.tenant_id != expected:
+            identity = request.session.get("verified_customer")
+            if user.tenant_id != expected or (
+                identity is not None
+                and (user.role != "client" or user.customer_session_id != identity)
+            ):
                 logout(request)
+        elif SESSION_KEY in request.session:
+            # O backend pode retornar anônimo sem remover uma conta desativada.
+            # A sessão não deve reaparecer quando a conta voltar a ficar ativa.
+            logout(request)
         return self.get_response(request)

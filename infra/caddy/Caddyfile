@@ -32,6 +32,7 @@
 				request>headers>Cookie delete
 				request>headers>Referer delete
 				request>headers>Authorization delete
+				request>headers>X-Signature delete
 				resp_headers>Set-Cookie delete
 			}
 		}
