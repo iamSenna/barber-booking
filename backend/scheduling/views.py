@@ -465,7 +465,9 @@ TO_INSTANT_PARAM = OpenApiParameter(
         summary="Reservar pelo site ou pelo painel",
         description=(
             "Com `customer_verification`, o site exige sessão verificada do telefone da reserva. "
-            "A equipe pode reservar pelo painel. 201 com o `token` do link, sem perfil. "
+            "O dono reserva em qualquer agenda da barbearia. Profissionais só podem reservar "
+            "na própria agenda ativa (403 sem vínculo ou em outra agenda). "
+            "201 com o `token` do link, sem perfil. "
             "O mesmo pedido repetido "
             "(telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde "
             "200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP "
@@ -530,7 +532,7 @@ TO_INSTANT_PARAM = OpenApiParameter(
 class BookingViewSet(viewsets.GenericViewSet[Booking]):
     """`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
 
-    - `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.
+    - `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.
     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
@@ -601,7 +603,8 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
         dados = BookingCreateSerializer(data=request.data)
         dados.is_valid(raise_exception=True)
         pedido = dados.validated_data
-        if not _equipe(request):
+        equipe = _equipe(request)
+        if not equipe:
             verified = (
                 isinstance(request.user, User)
                 and has_role(request.user, Role.CLIENT)
@@ -621,6 +624,16 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
             pedido["name"],
         )
 
+        def autorizar_agenda() -> None:
+            # O dono pode ter alterado o vínculo depois da validação do formulário.
+            # Manter a linha travada até confirmar a reserva ou reconhecer a repetição.
+            if (
+                not Professional.objects.select_for_update()
+                .filter(pk=pedido["professional"].pk, user_id=request.user.pk, is_active=True)
+                .exists()
+            ):
+                raise PermissionDenied("Você só pode reservar na sua própria agenda ativa.")
+
         def criar() -> ReservaFeita:
             return criar_reserva(
                 professional=pedido["professional"],
@@ -628,11 +641,16 @@ class BookingViewSet(viewsets.GenericViewSet[Booking]):
                 inicio=pedido["start"],
                 phone=pedido["phone"],
                 name=pedido["name"],
-                source=BookingSource.PANEL if _equipe(request) else BookingSource.LINK,
+                source=BookingSource.PANEL if equipe else BookingSource.LINK,
             )
 
         try:
-            feita = executar_uma_vez(_chave(request), dados_chave, criar)
+            feita = executar_uma_vez(
+                _chave(request),
+                dados_chave,
+                criar,
+                autorizar=autorizar_agenda if equipe and not is_owner(request.user) else None,
+            )
         except ReservaRecusada as erro:
             _recusar(erro)
         if feita.repetida:

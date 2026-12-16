@@ -47,13 +47,36 @@ export function BookingPage() {
       </section>
     );
   }
+  const { data } = catalog.state;
   return (
-    <Flow
-      catalog={catalog.state.data}
-      timeZone={tenant.tenant.timezone}
-      horizonDays={tenant.tenant.booking_horizon_days}
-      verify={tenant.tenant.customer_verification}
-    />
+    <SessionGate>
+      {(user) => {
+        const staff = user?.role === "professional" || user?.role === "owner";
+        const professionals = data.professionals.filter(
+          (p) => p.is_active !== false && (user?.role !== "professional" || p.user === user.id),
+        );
+        if (user?.role === "professional" && !professionals.length) {
+          return (
+            <section className="card">
+              <h1>Agendamento</h1>
+              <p role="alert">Sua conta não tem uma agenda ativa. Peça ao dono da barbearia para conferir o vínculo.</p>
+            </section>
+          );
+        }
+        const services = data.services.filter((s) => s.is_active !== false &&
+          (user?.role !== "professional" || eligibleProfessionals(s, professionals).length > 0));
+        // Trocar de agenda descarta a seleção. Verificar o cliente por código preserva o horário.
+        return (
+          <Flow
+            key={staff ? user.role + "-" + user.id : "customer"}
+            catalog={{ services, professionals }}
+            timeZone={tenant.tenant.timezone}
+            horizonDays={tenant.tenant.booking_horizon_days}
+            verify={tenant.tenant.customer_verification}
+          />
+        );
+      }}
+    </SessionGate>
   );
 }
 
@@ -232,20 +255,18 @@ const STEP_LABELS: Record<Step, string> = {
 };
 
 function BookingDetails({ verify, ...props }: React.ComponentProps<typeof Details> & { verify: boolean }) {
-  const session = useSession();
-  if (!verify) return <Details key={session.user?.id ?? "anonymous"} {...props} />;
-  return (
-    <SessionGate>
-      {(user) => user ? <Details key={user.id} {...props} user={user} /> : (
-        <>
-          <h1>Confirme seu WhatsApp</h1>
-          <p>{props.service.name} · {formatLongDate(props.slot.start, props.timeZone)} às {formatTime(props.slot.start, props.timeZone)}</p>
-          <PhoneAccess booking />
-          <div className="actions"><button className="button button--ghost" onClick={props.onBack}>Voltar aos horários</button></div>
-        </>
-      )}
-    </SessionGate>
-  );
+  const { user } = useSession();
+  if (verify && !user) {
+    return (
+      <>
+        <h1>Confirme seu WhatsApp</h1>
+        <p>{props.service.name} · {formatLongDate(props.slot.start, props.timeZone)} às {formatTime(props.slot.start, props.timeZone)}</p>
+        <PhoneAccess booking />
+        <div className="actions"><button className="button button--ghost" onClick={props.onBack}>Voltar aos horários</button></div>
+      </>
+    );
+  }
+  return <Details key={user?.id ?? "anonymous"} {...props} user={verify && user ? user : undefined} />;
 }
 
 function Details({

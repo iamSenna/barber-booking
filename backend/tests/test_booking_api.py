@@ -25,6 +25,7 @@ from accounts.models import Role, User
 from catalog.models import Professional, Service
 from scheduling import views
 from scheduling.models import Availability, Booking, BookingOperation, BookingStatus
+from scheduling.serializers import BookingCreateSerializer
 from scheduling.tokens import SALT, reserva_do_token
 from tenants import tenant_context
 from tenants.models import Tenant
@@ -265,6 +266,92 @@ def test_dono_reserva_pelo_painel(dono_ryu: User, guile: Professional, corte: Se
     corpo = reservar(Api(RYU, dono_ryu), guile, corte)
     assert corpo["source"] == "painel"
     assert corpo["token"]
+
+
+@pytest.mark.parametrize("verificar", [False, True])
+def test_criacao_pelo_profissional_so_na_propria_agenda(
+    ryu: Tenant,
+    barbeiro_ryu: User,
+    dono_ryu: User,
+    guile: Professional,
+    zangief: Professional,
+    corte: Service,
+    settings: Any,
+    verificar: bool,
+) -> None:
+    settings.CUSTOMER_VERIFICATION_REQUIRED = verificar
+    api = Api(RYU, barbeiro_ryu)
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+    with tenant_context(ryu):
+        zangief.user = dono_ryu
+        zangief.save()
+    negada = api.post(BOOKINGS, pedido(zangief, corte))
+    assert negada.status_code == 403
+    assert set(negada.json()) == {"detail"}
+    with tenant_context(ryu):
+        assert not Booking.objects.exists() and not BookingOperation.objects.exists()
+        assert not User.objects.filter(tenant=ryu, phone=TELEFONE).exists()
+
+    propria = reservar(api, guile, corte)
+    assert propria["source"] == "painel" and propria["token"]
+    assert api.post(BOOKINGS, pedido(guile, corte)).status_code == 200
+    assert api.post(BOOKINGS, pedido(zangief, corte)).status_code == 403
+    # O dono também atende, mas pode reservar para o colega.
+    outra = reservar(Api(RYU, dono_ryu), guile, corte, start=horario(30))
+    assert outra["source"] == "painel" and outra["token"]
+
+
+def test_profissional_sem_vinculo_nao_reserva_nem_reutiliza_chave(
+    ryu: Tenant,
+    barbeiro_ryu: User,
+    guile: Professional,
+    zangief: Professional,
+    corte: Service,
+) -> None:
+    api = Api(RYU, barbeiro_ryu)
+    assert api.post(BOOKINGS, pedido(zangief, corte)).status_code == 403
+    api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+    reservar(api, guile, corte)
+    with tenant_context(ryu):
+        guile.user = None
+        guile.save()
+    assert api.post(BOOKINGS, pedido(guile, corte)).status_code == 403
+    with tenant_context(ryu):
+        assert Booking.objects.count() == BookingOperation.objects.count() == 1
+
+
+def test_profissional_inativo_nao_reserva_na_agenda_desativada(
+    ryu: Tenant, barbeiro_ryu: User, guile: Professional, corte: Service
+) -> None:
+    with tenant_context(ryu):
+        guile.is_active = False
+        guile.save()
+    assert Api(RYU, barbeiro_ryu).post(BOOKINGS, pedido(guile, corte)).status_code == 403
+
+
+@pytest.mark.parametrize("com_chave", [False, True])
+def test_criacao_reconfere_vinculo_apos_validar_pedido(
+    ryu: Tenant,
+    barbeiro_ryu: User,
+    guile: Professional,
+    corte: Service,
+    monkeypatch: pytest.MonkeyPatch,
+    com_chave: bool,
+) -> None:
+    api = Api(RYU, barbeiro_ryu)
+    if com_chave:
+        api.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+    validar = BookingCreateSerializer.is_valid
+
+    def desvincular(*args: Any, **kwargs: Any) -> bool:
+        valido = validar(*args, **kwargs)
+        Professional.objects.filter(pk=guile.pk).update(user=None)
+        return valido
+
+    monkeypatch.setattr(BookingCreateSerializer, "is_valid", desvincular)
+    assert api.post(BOOKINGS, pedido(guile, corte)).status_code == 403
+    with tenant_context(ryu):
+        assert not Booking.objects.exists() and not BookingOperation.objects.exists()
 
 
 # --- pelo token (cliente) --------------------------------------------------------------------

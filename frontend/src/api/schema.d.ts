@@ -125,7 +125,7 @@ export interface paths {
         put?: never;
         /**
          * Reservar pelo site ou pelo painel
-         * @description Com `customer_verification`, o site exige sessão verificada do telefone da reserva. A equipe pode reservar pelo painel. 201 com o `token` do link, sem perfil. O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).
+         * @description Com `customer_verification`, o site exige sessão verificada do telefone da reserva. O dono reserva em qualquer agenda da barbearia. Profissionais só podem reservar na própria agenda ativa (403 sem vínculo ou em outra agenda). 201 com o `token` do link, sem perfil. O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).
          */
         post: operations["bookings_create"];
         delete?: never;
@@ -167,7 +167,7 @@ export interface paths {
          * Cancelar (dono: qualquer; profissional: da própria agenda)
          * @description `/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
          *
-         *     - `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.
+         *     - `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.
          *     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
          *       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
          *     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
@@ -212,7 +212,7 @@ export interface paths {
         /**
          * @description `/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
          *
-         *     - `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.
+         *     - `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.
          *     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
          *       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
          *     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria
@@ -225,7 +225,7 @@ export interface paths {
         /**
          * @description `/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:
          *
-         *     - `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.
+         *     - `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.
          *     - `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de
          *       profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.
          *     - `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria

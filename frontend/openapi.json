@@ -369,7 +369,7 @@
             },
             "post": {
                 "operationId": "bookings_create",
-                "description": "Com `customer_verification`, o site exige sessão verificada do telefone da reserva. A equipe pode reservar pelo painel. 201 com o `token` do link, sem perfil. O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).",
+                "description": "Com `customer_verification`, o site exige sessão verificada do telefone da reserva. O dono reserva em qualquer agenda da barbearia. Profissionais só podem reservar na própria agenda ativa (403 sem vínculo ou em outra agenda). 201 com o `token` do link, sem perfil. O mesmo pedido repetido (telefone, profissional, serviço e horário iguais, reserva ainda ativa) responde 200 só com `id`, horário e `token` nulo, sem os dados do cliente. Limites por IP e por telefone (429). Exige o cookie `csrftoken` e o header `X-CSRFToken` mesmo sem sessão (403 sem eles).",
                 "summary": "Reservar pelo site ou pelo painel",
                 "parameters": [
                     {
@@ -550,7 +550,7 @@
         "/api/v1/bookings/{id}/cancel": {
             "post": {
                 "operationId": "bookings_cancel_create",
-                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
+                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
                 "summary": "Cancelar (dono: qualquer; profissional: da própria agenda)",
                 "parameters": [
                     {
@@ -717,7 +717,7 @@
         "/api/v1/bookings/{id}/send-link": {
             "get": {
                 "operationId": "booking_link_status",
-                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
+                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
                 "parameters": [
                     {
                         "in": "path",
@@ -752,7 +752,7 @@
             },
             "post": {
                 "operationId": "booking_link_send",
-                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: cliente verificado pelo site ou equipe pelo painel.\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
+                "description": "`/bookings` (issue #16, parte B). Três maneiras de chegar numa reserva:\n\n- `POST /bookings`: cliente pelo site, dono em todas as agendas ou profissional na própria.\n- `POST /bookings/{id}/cancel|reschedule`: sessão de dono (qualquer reserva) ou de\n  profissional (só as da própria agenda; as outras não existem para ele: 404). Sem prazo.\n- `GET|POST /bookings/r/{token}[/cancel|/reschedule]`: o cliente, com o token da própria\n  reserva (ADR 0005), respeitando o prazo da barbearia. O token segue `rescheduled_to`\n  até a reserva vigente (remarcar não invalida o link antigo). Token inválido, vencido\n  (horário já terminou), de outra barbearia ou de reserva inexistente: 404 `token_invalido`.",
                 "parameters": [
                     {
                         "in": "header",

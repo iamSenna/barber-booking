@@ -8,8 +8,10 @@ import { SessionContext } from "../src/auth/session-context";
 import { BookingPage } from "../src/pages/BookingPage";
 
 let verify = false;
+let multiple = false;
 afterEach(() => {
   verify = false;
+  multiple = false;
   cleanup();
   vi.resetAllMocks();
 });
@@ -24,23 +26,30 @@ vi.mock("../src/tenant/tenant-context", () => ({
 vi.mock("../src/booking/api", async (importOriginal) => ({
   ...(await importOriginal()),
   loadCatalog: async () => ({
-    services: [{ id: 1, name: "Corte", duration_minutes: 30, price: "35.00" }],
-    professionals: [{ id: 2, display_name: "Ken" }],
+    services: [
+      { id: 1, name: "Corte", duration_minutes: 30, price: "35.00" },
+      ...(multiple ? [{ id: 4, name: "Barba", duration_minutes: 15, price: "20.00",
+        is_restricted: true, professional_ids: [3] }] : []),
+    ],
+    professionals: [
+      { id: 2, user: 1, display_name: "Ken" },
+      ...(multiple ? [{ id: 3, user: 9, display_name: "Guile" }] : []),
+    ],
   }),
   createBooking: vi.fn(),
 }));
 
 vi.mock("../src/booking/SlotPicker", () => ({
-  SlotPicker: ({ onChange }) => (
+  SlotPicker: ({ onChange, professional }) => (
     <button onClick={() => onChange({
-      professional: 2, start: "2027-01-04T10:00:00-03:00", end: "2027-01-04T10:30:00-03:00",
+      professional: professional ?? 2, start: "2027-01-04T10:00:00-03:00", end: "2027-01-04T10:30:00-03:00",
     })}>Selecionar</button>
   ),
 }));
 
 test("reenvio mantém a chave e editar o pedido gera uma chave diferente", async () => {
   createBooking.mockRejectedValue(new Error("Sem resposta"));
-  render(<MemoryRouter><SessionContext value={{ user: null }}><BookingPage /></SessionContext></MemoryRouter>);
+  render(<MemoryRouter><SessionContext value={{ user: null, status: "ready" }}><BookingPage /></SessionContext></MemoryRouter>);
   fireEvent.click(await screen.findByText("Corte"));
   fireEvent.click(screen.getByText("Selecionar"));
   const name = screen.getByLabelText("Seu nome");
@@ -100,3 +109,55 @@ test.each([
     expect(screen.queryByText("Ver meu horário")).toBeNull();
   },
 );
+
+function bookingAs(role, id = 1, status = "ready", refresh = vi.fn()) {
+  return (
+    <MemoryRouter>
+      <SessionContext value={{ user: role ? { id, role } : null, status, refresh }}>
+        <BookingPage />
+      </SessionContext>
+    </MemoryRouter>
+  );
+}
+
+test.each([false, true])("profissional reserva só na agenda vinculada, verificação %s", async (enabled) => {
+  multiple = true;
+  verify = enabled;
+  createBooking.mockRejectedValue(new Error("Sem resposta"));
+  render(bookingAs("professional", 9));
+  fireEvent.click(await screen.findByText("Corte"));
+  expect(screen.queryByText("Qualquer profissional")).toBeNull();
+  fireEvent.click(screen.getByText("Selecionar"));
+  fireEvent.change(screen.getByLabelText("Seu nome"), { target: { value: "Teste" } });
+  fireEvent.change(screen.getByLabelText("WhatsApp"), { target: { value: "11999999999" } });
+  fireEvent.click(screen.getByText("Confirmar agendamento"));
+  await screen.findByRole("alert");
+  expect(createBooking).toHaveBeenCalledWith(expect.objectContaining({ professional: 3 }), expect.any(String));
+});
+
+test.each(["owner", "client", null])("%s mantém escolha de profissional", async (role) => {
+  multiple = true;
+  render(bookingAs(role));
+  fireEvent.click(await screen.findByText("Corte"));
+  for (const name of ["Qualquer profissional", "Ken", "Guile"]) {
+    expect(screen.getByText(name)).toBeTruthy();
+  }
+});
+
+test("recarregar ou trocar de conta reavalia a agenda e os serviços permitidos", async () => {
+  multiple = true;
+  const refresh = vi.fn();
+  const { rerender } = render(bookingAs(null, 1, "idle", refresh));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(screen.queryByText("Corte")).toBeNull();
+  rerender(bookingAs("owner"));
+  fireEvent.click(await screen.findByText("Barba"));
+  fireEvent.click(screen.getByText("Selecionar"));
+  rerender(bookingAs("professional"));
+  expect(screen.queryByText("Confirmar agendamento")).toBeNull();
+  expect(screen.queryByText("Barba")).toBeNull();
+  expect(screen.getByText("Corte")).toBeTruthy();
+  rerender(bookingAs("professional", 11));
+  expect(screen.queryByText("Corte")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toMatch(/agenda ativa/);
+});

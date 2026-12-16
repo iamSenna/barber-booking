@@ -61,22 +61,29 @@ def executar_uma_vez(
     executar: Callable[[], ReservaFeita],
     *,
     cancelamento: bool = False,
+    autorizar: Callable[[], None] | None = None,
 ) -> ReservaFeita:
-    """O autor e o alvo já foram autorizados. A chave não concede acesso à reserva.
+    """A chave não concede acesso à reserva. Se a autorização exige travar a agenda,
+    confira o vínculo depois da trava da chave e antes até de devolver um resultado anterior.
 
     A trava transacional do Postgres cobre a ausência inicial do registro. O resultado e
     a escrita da agenda confirmam juntos. Falha antes do commit libera a chave para retry.
     """
-    if chave is None:
+    if chave is None and autorizar is None:
         return executar()
     tenant = require_tenant()
-    assinatura = assinatura_operacao(pedido)
     with transaction.atomic():
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                [f"booking-operation:{tenant.pk}:{chave}"],
-            )
+        if chave is not None:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    [f"booking-operation:{tenant.pk}:{chave}"],
+                )
+        if autorizar is not None:
+            autorizar()
+        if chave is None:
+            return executar()
+        assinatura = assinatura_operacao(pedido)
         anterior = BookingOperation.objects.filter(key=chave).first()
         if anterior is not None:
             if assinatura != anterior.fingerprint:
