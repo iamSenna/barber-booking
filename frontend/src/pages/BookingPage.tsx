@@ -1,6 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 
+import type { User } from "../api/client";
+import { PhoneAccess } from "../auth/PhoneAccess";
+import { SessionGate } from "../components/SessionGate";
 import { normalizePhone } from "../auth/phone";
 import {
   createBooking,
@@ -48,6 +51,7 @@ export function BookingPage() {
       catalog={catalog.state.data}
       timeZone={tenant.tenant.timezone}
       horizonDays={tenant.tenant.booking_horizon_days}
+      verify={tenant.tenant.customer_verification}
     />
   );
 }
@@ -56,7 +60,9 @@ function Flow({
   catalog,
   timeZone,
   horizonDays,
+  verify,
 }: {
+  verify: boolean;
   catalog: Catalog;
   timeZone: string;
   horizonDays: number;
@@ -220,7 +226,7 @@ function Flow({
       )}
 
       {step === "details" && service && professional && slot && (
-        <Details
+        <BookingDetails verify={verify}
           service={service}
           professional={
             professional === ANY
@@ -244,7 +250,24 @@ const STEP_LABELS: Record<Step, string> = {
   details: "Seus dados",
 };
 
+function BookingDetails({ verify, ...props }: React.ComponentProps<typeof Details> & { verify: boolean }) {
+  if (!verify) return <Details {...props} />;
+  return (
+    <SessionGate>
+      {(user) => user ? <Details key={user.id} {...props} user={user} /> : (
+        <>
+          <h1>Confirme seu WhatsApp</h1>
+          <p>{props.service.name} · {formatLongDate(props.slot.start, props.timeZone)} às {formatTime(props.slot.start, props.timeZone)}</p>
+          <PhoneAccess booking />
+          <div className="actions"><button className="button button--ghost" onClick={props.onBack}>Voltar aos horários</button></div>
+        </>
+      )}
+    </SessionGate>
+  );
+}
+
 function Details({
+  user,
   service,
   professional,
   slot,
@@ -258,11 +281,15 @@ function Details({
   timeZone: string;
   onBack: () => void;
   onDone: (result: BookingResult) => void;
+  user?: User;
 }) {
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
+  const verified = user?.role === "client";
+  const [name, setName] = useState(verified ? user.name : "");
+  const [phone, setPhone] = useState(verified ? user.phone : "");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  // Uma resposta perdida pode levar ao reenvio do formulário sem nenhuma edição.
+  const intent = useRef<{ body: string; key: string } | null>(null);
   const normalized = normalizePhone(phone);
   const valid = E164.test(normalized) && name.trim().length > 0;
 
@@ -275,15 +302,18 @@ function Details({
     setPending(true);
     setError(null);
     try {
-      onDone(
-        await createBooking({
-          professional: slot.professional,
-          service: service.id,
-          start: slot.start,
-          phone: normalized,
-          name: name.trim(),
-        }),
-      );
+      const body = {
+        professional: slot.professional,
+        service: service.id,
+        start: slot.start,
+        phone: normalized,
+        name: name.trim(),
+      };
+      const serialized = JSON.stringify(body);
+      if (intent.current?.body !== serialized) {
+        intent.current = { body: serialized, key: crypto.randomUUID() };
+      }
+      onDone(await createBooking(body, intent.current.key));
     } catch (failure) {
       setError(messageOf(failure));
     } finally {
@@ -338,13 +368,13 @@ function Details({
             autoComplete="tel"
             placeholder="(11) 99999-0000"
             value={phone}
+            readOnly={verified}
             onChange={(event) => setPhone(event.target.value)}
             required
           />
         </label>
         <p className="muted">
-          Sem senha: a confirmação traz um link só seu para ver, remarcar ou cancelar este
-          horário. Paga na barbearia.
+          {verified && "WhatsApp verificado. "}A confirmação traz um link para ver, remarcar ou cancelar este horário. Pague na barbearia.
         </p>
         {error && (
           <p className="alert" role="alert">
@@ -422,8 +452,7 @@ function Confirmation({
         </>
       ) : (
         <p className="muted">
-          Esse mesmo horário já tinha sido marcado para este telefone. O link "Meu horário" foi
-          mostrado na primeira vez; se o perdeu, fale com a barbearia.
+          Esse horário já estava marcado. Para receber o link, abra <Link to="/meus-horarios">Meus horários</Link> ou fale com a barbearia.
         </p>
       )}
       <button type="button" className="button button--ghost" onClick={onRestart}>

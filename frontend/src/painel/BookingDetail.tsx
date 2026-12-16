@@ -3,7 +3,21 @@ import { useState } from "react";
 import { ApiFailure, messageOf, type Booking } from "../booking/api";
 import { formatLongDate, formatTime } from "../booking/format";
 import { STATUS_LABEL } from "./status";
-import { cancelBookingAsStaff, getBookingWithToken } from "./api";
+import {
+  cancelBookingAsStaff, getBookingWithToken, getLinkStatus, sendBookingLink, type LinkDelivery,
+} from "./api";
+
+const deliveryLabels: Record<NonNullable<LinkDelivery["state"]>, string> = {
+  pending: "Pedido registrado.",
+  queued: "Mensagem na fila.",
+  sending: "Envio em andamento.",
+  unknown: "Envio incerto. Confira com a equipe antes de enviar de novo.",
+  accepted: "Mensagem aceita pelo provedor. Aguardando confirmação de entrega.",
+  delivered: "Mensagem entregue.",
+  expired: "O prazo de envio acabou.",
+  failed: "O envio falhou.",
+  revoked: "Canal desativado.",
+};
 
 
 interface Props {
@@ -31,6 +45,29 @@ export function BookingDetail(props: Props) {
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const [delivery, setDelivery] = useState<LinkDelivery | null>(null);
+  const [key, setKey] = useState<string | null>(null);
+
+  async function onDelivery(send: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      if (send) {
+        // Conservar a chave se o navegador perder a resposta.
+        const intent = key ?? crypto.randomUUID();
+        setKey(intent);
+        setDelivery(await sendBookingLink(booking.id, intent));
+        setKey(null);
+      } else {
+        setDelivery(await getLinkStatus(booking.id));
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function fail(e: unknown) {
     if (e instanceof ApiFailure && e.status === 403) props.onSessionLost();
@@ -66,6 +103,8 @@ export function BookingDetail(props: Props) {
     try {
       const full = await getBookingWithToken(booking.id);
       setLink(`${location.origin}/r/${full.token}`);
+      // Se a consulta falhar, o link manual continua disponível.
+      setDelivery(await getLinkStatus(booking.id));
     } catch (e) {
       fail(e);
     } finally {
@@ -83,6 +122,7 @@ export function BookingDetail(props: Props) {
     }
   }
 
+  const pending = delivery?.state && ["pending", "queued", "sending", "unknown", "accepted"].includes(delivery.state);
   const digits = booking.customer.phone.replace(/\D/g, "");
   const text = link
     ? `Olá! Aqui está o link do seu horário na ${props.tenantName}: ${link}`
@@ -92,7 +132,7 @@ export function BookingDetail(props: Props) {
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Reserva">
       <div className="modal__sheet card">
-        <h2>{booking.customer.name || booking.customer.phone}</h2>
+        <h2>{booking.customer.name || "Dados da reserva"}</h2>
         <dl className="summary">
           <div>
             <dt>Quando</dt>
@@ -114,6 +154,10 @@ export function BookingDetail(props: Props) {
             <dd>{booking.customer.phone}</dd>
           </div>
           <div>
+            <dt>Origem</dt>
+            <dd>{{ whatsapp: "WhatsApp", painel: "Painel", link: "Site" }[booking.source]}</dd>
+          </div>
+          <div>
             <dt>Situação</dt>
             <dd>{STATUS_LABEL[booking.status]}</dd>
           </div>
@@ -123,15 +167,32 @@ export function BookingDetail(props: Props) {
             {error}
           </p>
         )}
+        {link && delivery?.enabled && (
+          <div className="actions">
+            {delivery.state && <p role="status">{deliveryLabels[delivery.state]}</p>}
+            {!pending && (
+              <button type="button" className="button" disabled={busy} onClick={() => void onDelivery(true)}>
+                Enviar pela barbearia
+              </button>
+            )}
+            {delivery.state && (
+              <button type="button" className="button button--ghost" disabled={busy} onClick={() => void onDelivery(false)}>
+                Atualizar envio
+              </button>
+            )}
+          </div>
+        )}
         {link && (
           <div className="actions">
             <p className="link-box">{link}</p>
             <button type="button" className="button" onClick={() => void onCopy()}>
               {copied ? "Link copiado" : "Copiar link"}
             </button>
-            <a className="button" href={whatsapp} target="_blank" rel="noreferrer">
-              Enviar no WhatsApp
-            </a>
+            {!pending && !key && (
+              <a className="button" href={whatsapp} target="_blank" rel="noreferrer">
+                Enviar no WhatsApp
+              </a>
+            )}
           </div>
         )}
         <div className="actions">

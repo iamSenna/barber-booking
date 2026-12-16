@@ -6,6 +6,8 @@ import type { components } from "../api/schema";
 export type Service = components["schemas"]["Service"];
 export type Professional = components["schemas"]["Professional"];
 export type Slot = components["schemas"]["Slot"];
+export type PublicBooking = components["schemas"]["PublicBooking"];
+type PublicBookingWithToken = components["schemas"]["PublicBookingWithToken"];
 export type Booking = components["schemas"]["Booking"];
 export type BookingWithToken = components["schemas"]["BookingWithToken"];
 export type BookingRepetida = components["schemas"]["BookingRepetida"];
@@ -158,40 +160,46 @@ export interface BookingRequest {
 }
 
 export type BookingResult =
-  | { kind: "created"; booking: BookingWithToken }
+  | { kind: "created"; booking: PublicBookingWithToken }
   // 200: o mesmo pedido já estava feito; a API não devolve outro link (ADR 0005, item 3).
   | { kind: "repeated"; booking: BookingRepetida };
 
-export async function createBooking(body: BookingRequest): Promise<BookingResult> {
+export async function createBooking(body: BookingRequest, key: string): Promise<BookingResult> {
   await ensureCsrfCookie();
   let result;
   try {
-    result = await api.POST("/api/v1/bookings", { body });
+    result = await api.POST("/api/v1/bookings", { body, headers: { "Idempotency-Key": key } });
   } catch {
     throw new ApiFailure(NETWORK_ERROR, "network", 0);
   }
   const { data, error, response } = result;
-  if (data && response.status === 201) return { kind: "created", booking: data as BookingWithToken };
+  if (data && response.status === 201) return { kind: "created", booking: data as PublicBookingWithToken };
   if (data && response.status === 200) return { kind: "repeated", booking: data as BookingRepetida };
   throw failure(response, error);
 }
 
-export function getBooking(token: string): Promise<Booking> {
+export function getBooking(token: string): Promise<PublicBooking> {
   return call(() => api.GET("/api/v1/bookings/r/{token}", { params: { path: { token } } }));
 }
 
-export async function cancelBooking(token: string): Promise<Booking> {
+export async function cancelBooking(token: string, bookingId: number, key: string): Promise<PublicBooking> {
   await ensureCsrfCookie();
   return call(() =>
-    api.POST("/api/v1/bookings/r/{token}/cancel", { params: { path: { token } } }),
+    api.POST("/api/v1/bookings/r/{token}/cancel", {
+      params: { path: { token } },
+      headers: { "Idempotency-Key": key, "Booking-Id": String(bookingId) },
+    }),
   );
 }
 
-export async function rescheduleBooking(token: string, start: string): Promise<BookingWithToken> {
+export async function rescheduleBooking(
+  token: string, start: string, bookingId: number, key: string,
+): Promise<PublicBookingWithToken> {
   await ensureCsrfCookie();
   return call(() =>
     api.POST("/api/v1/bookings/r/{token}/reschedule", {
       params: { path: { token } },
+      headers: { "Idempotency-Key": key, "Booking-Id": String(bookingId) },
       body: { start },
     }),
   );

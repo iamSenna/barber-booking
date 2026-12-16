@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router";
 import { useSession } from "../auth/session-context";
 import { SessionGate } from "../components/SessionGate";
 import { Agenda } from "../painel/Agenda";
+import { Conversas } from "../painel/Conversas";
 import { Catalogo } from "../painel/Catalogo";
 import { Disponibilidade } from "../painel/Disponibilidade";
 import { LoginPage } from "./LoginPage";
@@ -48,7 +49,7 @@ function Header({ name, role }: { name: string; role: keyof typeof ROLE_LABEL })
   );
 }
 
-type Tab = "agenda" | "disponibilidade" | "catalogo";
+type Tab = "agenda" | "disponibilidade" | "catalogo" | "conversas";
 
 /** Abas do painel; a escolhida fica em `?tab=` para o recarregar manter a tela. */
 function Panel({ user }: { user: { id: number; role: "professional" | "owner" } }) {
@@ -57,6 +58,7 @@ function Panel({ user }: { user: { id: number; role: "professional" | "owner" } 
   const tabs: { key: Tab; label: string }[] = [
     { key: "agenda", label: "Agenda" },
     { key: "disponibilidade", label: "Disponibilidade" },
+    { key: "conversas", label: "Conversas" },
     ...(isOwner ? [{ key: "catalogo" as const, label: "Catálogo" }] : []),
   ];
   const asked = params.get("tab");
@@ -79,6 +81,7 @@ function Panel({ user }: { user: { id: number; role: "professional" | "owner" } 
       </nav>
       {tab === "agenda" && <Agenda isOwner={isOwner} userId={user.id} />}
       {tab === "disponibilidade" && <Disponibilidade isOwner={isOwner} userId={user.id} />}
+      {tab === "conversas" && <Conversas userId={user.id} />}
       {tab === "catalogo" && isOwner && <Catalogo />}
     </>
   );

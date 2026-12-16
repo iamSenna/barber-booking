@@ -217,7 +217,8 @@ export function Agenda({ isOwner, userId }: { isOwner: boolean; userId: number }
                         <span className="entry__main">
                           {b.customer.name || b.customer.phone} · {nameOfService(b.service)}
                           {showProfessional && <small> · {nameOfProfessional(b.professional)}</small>}
-                          {view === "day" && <small className="muted"> {b.customer.phone}</small>}
+                          {view === "day" && b.customer.name && <small className="muted"> {b.customer.phone}</small>}
+                          {b.source === "whatsapp" && <small className="muted"> via WhatsApp</small>}
                         </span>
                         {(view === "day" || b.status !== "confirmed") && (
                           <span className={`status status--${b.status}`}>{STATUS_LABEL[b.status]}</span>
