@@ -175,12 +175,13 @@ def consume(challenge: UUID, digits: str, phone: str, purpose: str, name: str = 
     )
     if not code:
         return None
-    if code.expires_at <= timezone.now():
-        close(code)
-        return None
     if tag(phone) != code.phone_hash:
         return None
     user = customer_for(code, lock=True)
+    # A espera pelas travas pode ter atravessado um dos prazos.
+    if code.expires_at <= timezone.now() or not permits(phone):
+        close(code)
+        return None
     sent = Dispatch.objects.filter(
         access=code,
         channel=channel,

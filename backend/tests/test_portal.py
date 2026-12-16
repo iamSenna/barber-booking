@@ -513,3 +513,32 @@ def test_code_verification_locks_identity(
     assert api.post(VERIFY, data).status_code == 200
     with ThreadPoolExecutor(1) as pool:
         assert pool.submit(editable).result(timeout=5)
+
+
+@pytest.mark.parametrize("deadline", ["code", "pilot"])
+def test_deadline_during_customer_lock(
+    transport: Mock, cliente_ryu: User, deadline: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from messaging import access
+
+    api = Api(RYU)
+    data = deliver(begin(api, purpose="customer_login"), transport)
+    original = access.customer_for
+    later = AccessCode.all_tenants.get().expires_at
+    if deadline == "pilot":
+        later = timezone.now() + timedelta(seconds=30)
+        monkeypatch.setattr(settings, "AGENT_TENANTS", ["ryu"])
+        monkeypatch.setattr(settings, "PILOT_PHONE", TELEFONE)
+        monkeypatch.setattr(settings, "PILOT_START", str(int(later.timestamp()) - 60))
+        monkeypatch.setattr(settings, "PILOT_END", str(int(later.timestamp())))
+
+    def delayed(code: AccessCode, *, lock: bool) -> User | None:
+        current = original(code, lock=lock)
+        assert current == cliente_ryu
+        monkeypatch.setattr(timezone, "now", lambda: later)
+        return current
+
+    monkeypatch.setattr(access, "customer_for", delayed)
+    assert api.post(VERIFY, data).status_code == 400
+    assert not AccessCode.all_tenants.get().consumed_at
+    assert not Consent.all_tenants.exists()
